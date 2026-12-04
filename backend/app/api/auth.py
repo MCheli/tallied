@@ -324,7 +324,7 @@ def dev_login(body: LoginRequest, request: Request, response: Response, db: Sess
         )
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
-    if not verify_and_upgrade(user, body.password):  # rewrites a legacy SHA-256 hash as argon2id
+    if not verify_and_upgrade(user, body.password):  # rehashes when the argon2 parameters change
         log_event(
             action="login_failed", resource_type="user", resource_id=str(user.id),
             user_id=user.id, details={"email": body.email, "reason": "wrong_password"},
