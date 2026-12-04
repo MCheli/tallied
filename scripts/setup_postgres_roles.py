@@ -5,11 +5,16 @@ Creates:
 1. tallied_app — the role the application connects as (limited privileges)
 2. Locks down the public schema from default access
 
-Run this ONCE after initial database setup:
+Run this ONCE after initial database setup, connected as the superuser:
     python scripts/setup_postgres_roles.py
 
 Then update FINANCE_DATABASE_URL to use tallied_app instead of tallied.
+
+With TALLIED_APP_PASSWORD set in the environment the script uses that password and prints
+no connection string (nothing secret reaches the terminal); otherwise it generates one and
+prints the URL. Safe to run again: it only (re)grants and moves ownership to tallied_app.
 """
+import os
 import secrets
 import sys
 from urllib.parse import urlparse
@@ -43,7 +48,8 @@ def main():
     print(f"Connecting as superuser '{superuser}' to {host}:{port}/{database}")
 
     engine = create_engine(database_url, isolation_level="AUTOCOMMIT")
-    password = secrets.token_urlsafe(32)
+    given_password = os.environ.get("TALLIED_APP_PASSWORD", "")
+    password = given_password or secrets.token_urlsafe(32)
 
     with engine.connect() as conn:
         # ------------------------------------------------------------------
@@ -83,6 +89,18 @@ def main():
             "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
             "GRANT USAGE, SELECT ON SEQUENCES TO tallied_app"
         ))
+        # Migrations (ALTER TABLE) and the demo's reseed (DROP/CREATE) run as tallied_app, so it owns the
+        # platform tables too. A table's owned sequences follow it.
+        public_tables = conn.execute(text(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner != 'tallied_app'"
+        )).fetchall()
+        for (table,) in public_tables:
+            conn.execute(text(f'ALTER TABLE public."{table}" OWNER TO tallied_app'))
+        public_sequences = conn.execute(text(
+            "SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' AND sequenceowner != 'tallied_app'"
+        )).fetchall()
+        for (seq,) in public_sequences:
+            conn.execute(text(f'ALTER SEQUENCE public."{seq}" OWNER TO tallied_app'))
 
         # ------------------------------------------------------------------
         # 4. Allow CREATE SCHEMA (tenant provisioning) and CREATEROLE
@@ -155,6 +173,10 @@ def main():
     # ------------------------------------------------------------------
     # 8. Print connection string
     # ------------------------------------------------------------------
+    if given_password:
+        print()
+        print(f"Set FINANCE_DATABASE_URL to postgresql://tallied_app:<TALLIED_APP_PASSWORD>@{host}:{port}/{database}")
+        return None
     connection_string = f"postgresql://tallied_app:{password}@{host}:{port}/{database}"
     print()
     print("New connection string (set as FINANCE_DATABASE_URL):")

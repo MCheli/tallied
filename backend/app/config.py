@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     dev_user_email: str = "admin@tallied.dev"
     dev_user_password: str = "tallied-admin-change-me"
     api_key_pepper: str = "tallied-api-key-pepper-change-in-production"
+    # The Database page logs in as one tallied_sql_runner_<schema> role per tenant; their passwords are derived
+    # from this (services/sql_runner.py). Empty falls back to secret_key.
+    sql_runner_secret: str = ""
 
     # Public demo (money-demo.markcheli.com): a separate deployment holding only the Claudius seed.
     # Visitors sign in as demo_user_email with one click; nothing can be changed (app/demo.py).

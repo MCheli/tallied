@@ -2,34 +2,43 @@
 
 Isolation is enforced by Postgres, not by parsing:
 
-- the query runs as `tallied_sql_runner_<schema>`, a NOLOGIN role of its own
-  for each tenant with no superuser rights, no privileges on `public` and
-  SELECT on that tenant's schema only (so platform tables, other tenants,
-  pg_authid, pg_read_file and friends are refused by the server, however the
-  query names them: query_to_xml, U&"" identifiers, set_config);
-- `search_path` is set to the tenant schema alone for the transaction;
-- the transaction is READ ONLY and has a statement timeout;
+- the query runs on its own connection, logged in as `tallied_sql_runner_<schema>`,
+  a LOGIN role of its own for each tenant with no superuser rights, no membership
+  in any other role, no privileges on `public` and SELECT on that tenant's schema
+  only. The application role's connection is never used, so there is no role to
+  RESET back to: platform tables, other tenants, pg_authid, pg_read_file and
+  friends are refused by the server however the query names them;
+- `search_path` is set to the tenant schema alone for the transaction (and as the
+  role's default);
+- the transaction is READ ONLY and has a statement timeout (both also role defaults);
 - queries may not call functions that change settings or run SQL passed as a string,
-  nor use Unicode-escaped identifiers, so the role and search_path stay as set here.
+  nor use Unicode-escaped identifiers (defence in depth).
 
-A tenant's role is created and granted SELECT on its schema the first time that
-tenant runs a query (cached per process). The application role must be able to
-`SET ROLE` to it: the superuser can always; `tallied_app` is granted membership
-when the role is created. The single shared `tallied_sql_runner` role used before
-2026-10-31 held SELECT on every tenant that had ever run a query; it is dropped
-the first time this code runs.
+A tenant's role is created (or, for a role made before 2026-12-04, given LOGIN) and
+granted SELECT on its schema the first time that tenant runs a query in a process.
+Its password is derived from FINANCE_SQL_RUNNER_SECRET (falling back to
+FINANCE_SECRET_KEY) with PBKDF2, so nothing is stored and the app sets the same password
+again on every first use, which also follows a changed secret. The application role
+needs CREATEROLE for this, as it does for the tld_* credential roles. pg_hba must only
+admit these roles from the Docker network (docs/DEPLOYING.md). The single shared
+`tallied_sql_runner` role used before 2026-10-31 is dropped the first time this code runs.
 """
 from __future__ import annotations
 
+import base64
+import functools
+import hashlib
 import logging
 import re
 import threading
 
-from sqlalchemy import text
-from sqlalchemy.engine import Connection
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlalchemy.orm import Session
+from sqlalchemy.pool import NullPool
 
+from app.config import settings
 from app.database import engine
 
 logger = logging.getLogger("tallied.sql_runner")
@@ -39,6 +48,8 @@ RUNNER_ROLE_PREFIX = "tallied_sql_runner_"
 SCHEMA_NAME_RE = re.compile(r"^tenant_[a-z0-9_]{1,40}$")
 STATEMENT_TIMEOUT_MS = 5000
 MAX_ROWS = 1000
+RUNNER_CONNECTION_LIMIT = 3
+RUNNER_PASSWORD_KDF_ROUNDS = 100_000  # cached per role, so paid once per process
 
 ALLOWED_FIRST_WORDS = ("SELECT", "WITH", "EXPLAIN")
 DANGEROUS_WORDS = ("DROP", "DELETE", "INSERT", "UPDATE", "ALTER", "CREATE", "TRUNCATE", "GRANT", "REVOKE", "COPY")
@@ -52,6 +63,7 @@ BLOCKED_FUNCTION_RE = re.compile(
 )
 
 _granted_schemas: set[str] = set()
+_runner_engines: dict[str, Engine] = {}
 _legacy_checked = False
 _lock = threading.Lock()
 
@@ -61,7 +73,7 @@ class QueryRejected(ValueError):
 
 
 class RunnerUnavailable(RuntimeError):
-    """The runner role could not be set up, e.g. the application role lacks CREATEROLE."""
+    """The runner role could not be set up or reached, e.g. the application role lacks CREATEROLE."""
 
 
 def validate_sql(sql: str, limit: int) -> str:
@@ -97,8 +109,18 @@ def runner_role(schema: str) -> str:
     return f"{RUNNER_ROLE_PREFIX}{schema}"
 
 
+@functools.cache
+def runner_password(role: str) -> str:
+    """The role's login password, derived from the runner secret and the role name; never stored."""
+    secret = settings.sql_runner_secret or settings.secret_key
+    digest = hashlib.pbkdf2_hmac("sha256", secret.encode(), f"tallied-sql-runner:{role}".encode(),
+                                 RUNNER_PASSWORD_KDF_ROUNDS)
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
 def ensure_runner_role(schema: str) -> str:
-    """Create the tenant's runner role if missing and grant it SELECT on `schema` (once per process)."""
+    """Create the tenant's runner login role if missing, set its password and grant it SELECT on `schema`
+    (once per process)."""
     role = runner_role(schema)
     with _lock:
         if schema in _granted_schemas:
@@ -106,7 +128,7 @@ def ensure_runner_role(schema: str) -> str:
         try:
             with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
                 _retire_legacy_shared_role(conn)
-                _ensure_role(conn, role)
+                _ensure_role(conn, role, schema)
                 conn.execute(text(f'GRANT USAGE ON SCHEMA "{schema}" TO {role}'))
                 conn.execute(text(f'GRANT SELECT ON ALL TABLES IN SCHEMA "{schema}" TO {role}'))
                 conn.execute(text(f'GRANT SELECT ON ALL SEQUENCES IN SCHEMA "{schema}" TO {role}'))
@@ -123,16 +145,45 @@ def ensure_runner_role(schema: str) -> str:
     return role
 
 
-def _ensure_role(conn: Connection, role: str) -> None:
+def _ensure_role(conn: Connection, role: str, schema: str) -> None:
     exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": role}).scalar()
-    if exists:
-        return
-    conn.execute(text(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"))
-    conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {role}"))
-    conn.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {role}"))
-    # Let the application role SET ROLE to the runner (a superuser needs no grant).
-    conn.execute(text(f"GRANT {role} TO CURRENT_USER"))
-    logger.info("Created %s role", role)
+    if not exists:
+        conn.execute(text(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"))
+        conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {role}"))
+        conn.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {role}"))
+        logger.info("Created %s role", role)
+    # Every first use in a process: LOGIN with the derived password (roles made before 2026-12-04 were
+    # NOLOGIN and used through SET ROLE) and the role's own defaults, in case a query ever ran without ours.
+    conn.execute(
+        text(f"ALTER ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS "
+             f"CONNECTION LIMIT {RUNNER_CONNECTION_LIMIT} PASSWORD :pw"),
+        {"pw": runner_password(role)},
+    )
+    conn.execute(text(f'ALTER ROLE {role} SET search_path TO "{schema}"'))
+    conn.execute(text(f"ALTER ROLE {role} SET default_transaction_read_only TO on"))
+    conn.execute(text(f"ALTER ROLE {role} SET statement_timeout TO {STATEMENT_TIMEOUT_MS}"))
+    # The role must belong to nothing: before 2026-12-04 the app role was granted membership the other
+    # way round (app -> runner), which is harmless, but nothing may make the runner a member of anything.
+    memberships = conn.execute(
+        text("SELECT r.rolname FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid "
+             "JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = :r"),
+        {"r": role},
+    ).scalars().all()
+    for parent in memberships:
+        conn.execute(text(f'REVOKE "{parent}" FROM {role}'))
+        logger.warning("Revoked %s's membership in %s", role, parent)
+
+
+def _runner_engine(role: str) -> Engine:
+    """An engine that logs in as `role` on the application's database. No pool: the page is used rarely and
+    an idle connection per tenant would only count against the role's connection limit."""
+    with _lock:
+        eng = _runner_engines.get(role)
+        if eng is None:
+            url = engine.url.set(username=role, password=runner_password(role))  # same host and database
+            eng = create_engine(url, poolclass=NullPool)
+            _runner_engines[role] = eng
+        return eng
 
 
 def _retire_legacy_shared_role(conn: Connection) -> None:
@@ -153,26 +204,36 @@ def _retire_legacy_shared_role(conn: Connection) -> None:
                        LEGACY_SHARED_ROLE, LEGACY_SHARED_ROLE, LEGACY_SHARED_ROLE, exc_info=True)
 
 
-def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> dict:
-    """Execute `sql` for `schema` under the runner role. Raises QueryRejected or sqlalchemy errors."""
-    sql = validate_sql(sql, limit)
-    dialect = db.get_bind().dialect.name
-    if dialect == "postgresql":
-        role = ensure_runner_role(schema)
+def _execute(conn: Connection, sql: str) -> dict:
+    result = conn.execute(text(sql))
+    columns = list(result.keys())
+    rows = [dict(zip(columns, row)) for row in result.fetchall()]
+    return {"columns": columns, "rows": rows, "row_count": len(rows), "query": sql}
 
-    # Start a fresh transaction so SET TRANSACTION READ ONLY is accepted.
-    db.rollback()
-    conn = db.connection()
-    if dialect == "postgresql":
+
+def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> dict:
+    """Execute `sql` for `schema` as the tenant's runner role. Raises QueryRejected, RunnerUnavailable or
+    sqlalchemy errors from the query itself."""
+    sql = validate_sql(sql, limit)
+    if db.get_bind().dialect.name != "postgresql":
+        # SQLite unit tests: no roles to log in as; the validation above is what is under test.
+        try:
+            return _execute(db.connection(), sql)
+        finally:
+            db.rollback()
+
+    role = ensure_runner_role(schema)
+    try:
+        conn = _runner_engine(role).connect()
+    except OperationalError as e:
+        logger.error("SQL runner could not log in as %s (pg_hba or password): %s", role, type(e.orig).__name__)
+        raise RunnerUnavailable("The SQL runner is unavailable: its query role could not connect. "
+                                "See docs/DEPLOYING.md.") from None
+    with conn:
         conn.execute(text("SET TRANSACTION READ ONLY"))
         conn.execute(text(f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"))
         conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
-        conn.execute(text(f"SET LOCAL ROLE {role}"))
-    try:
-        result = conn.execute(text(sql))
-        columns = list(result.keys())
-        rows = [dict(zip(columns, row)) for row in result.fetchall()]
-    finally:
-        # Drop the role and settings with the transaction.
-        db.rollback()
-    return {"columns": columns, "rows": rows, "row_count": len(rows), "query": sql}
+        try:
+            return _execute(conn, sql)
+        finally:
+            conn.rollback()
