@@ -657,6 +657,7 @@ requirements:
     evidence:
       - backend/tests/test_e2e/test_sql_runner.py::test_the_page_runs_as_the_tenant_runner_login
       - backend/tests/test_e2e/test_sql_runner.py::test_runner_role_is_a_login_with_no_memberships
+      - backend/tests/test_e2e/test_sql_runner.py::test_role_setup_works_for_a_createrole_app_role_that_is_not_superuser
       - backend/tests/test_e2e/test_sql_runner.py::test_unvalidated_sql_on_the_runner_connection_is_refused_by_postgres
       - backend/tests/test_api/test_security.py::test_sql_runner_passwords_differ_per_tenant_and_follow_the_secret
       - backend/tests/test_e2e/test_sql_runner.py::test_other_tenant_is_refused_even_when_the_regex_is_bypassed

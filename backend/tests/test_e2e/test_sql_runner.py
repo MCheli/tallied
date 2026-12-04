@@ -116,6 +116,38 @@ class TestSqlRunnerOwnLogin:
         assert 0 < attrs.rolconnlimit <= 5
         assert member_of == 0
 
+    def test_role_setup_works_for_a_createrole_app_role_that_is_not_superuser(self, pg_engine):
+        """Production's tallied_app has CREATEROLE but is not a superuser; CI's database role is. PostgreSQL 16
+        refuses some ALTER ROLE attributes to such a role (2026-12-04: the demo's first query failed on them)."""
+        import secrets as _secrets
+
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.engine import make_url
+
+        from app.services.sql_runner import _ensure_role, runner_role
+
+        suffix = _secrets.token_hex(4)
+        app_role, app_pw = f"e2e_app_{suffix}", _secrets.token_urlsafe(16)
+        schema = f"tenant_e2enosu{suffix}"
+        role = runner_role(schema)
+        with pg_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as su:
+            su.execute(text(f"CREATE ROLE {app_role} LOGIN CREATEROLE NOSUPERUSER NOCREATEDB PASSWORD :pw"), {"pw": app_pw})
+        app_engine = create_engine(make_url(pg_engine.url).set(username=app_role, password=app_pw))
+        try:
+            with app_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+                _ensure_role(conn, role, schema)
+                _ensure_role(conn, role, schema)  # a later process: the role exists, password set again
+            with pg_engine.connect() as su:
+                attrs = su.execute(text("SELECT rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolconnlimit "
+                                        "FROM pg_roles WHERE rolname = :r"), {"r": role}).one()
+            assert attrs.rolcanlogin and attrs.rolconnlimit > 0
+            assert not (attrs.rolsuper or attrs.rolcreaterole or attrs.rolcreatedb)
+        finally:
+            app_engine.dispose()
+            with pg_engine.connect().execution_options(isolation_level="AUTOCOMMIT") as su:
+                su.execute(text(f"DROP ROLE IF EXISTS {role}"))
+                su.execute(text(f"DROP ROLE IF EXISTS {app_role}"))
+
     @pytest.mark.parametrize("sql", [
         "SELECT email FROM public.users",
         "SELECT * FROM {other}.accounts",
