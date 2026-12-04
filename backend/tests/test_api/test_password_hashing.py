@@ -1,14 +1,11 @@
-"""Password hashing: argon2id for new hashes, legacy SHA-256 verified once and upgraded on login (CodeQL #13)."""
-import hashlib
-
+"""Password hashing: argon2id only; the retired SHA-256 format no longer logs in (CodeQL #13, #21, #22; #197)."""
 import pytest
 
 from app.models.user import User
 from app.services.passwords import hash_password, needs_rehash, verify_and_upgrade, verify_password
 
-
-def _legacy(password: str) -> str:
-    return hashlib.sha256(password.encode()).hexdigest()
+# 64 lowercase hex characters: the shape of the retired unsalted SHA-256 format. Not a real hash of anything used here.
+RETIRED_SHA256_SHAPE = "ab" * 32
 
 
 def _user(db, email: str, password_hash: str, provider: str = "local") -> User:
@@ -41,35 +38,30 @@ def test_new_hash_is_argon2id_and_round_trips():
     assert not needs_rehash(stored)
 
 
-def test_legacy_hash_verifies_and_needs_rehash():
-    stored = _legacy("demo123")
-    assert verify_password("demo123", stored)
-    assert not verify_password("wrong", stored)
-    assert needs_rehash(stored)
-
-
 def test_empty_or_unknown_hash_never_verifies():
     assert not verify_password("", "")
     assert not verify_password("anything", "")
     assert not verify_password("demo123", "demo123")  # plaintext is not a format we accept
     assert not verify_password("demo123", "$argon2id$garbage")
+    assert not verify_password("demo123", RETIRED_SHA256_SHAPE)  # the retired SHA-256 format
 
 
 def test_verify_and_upgrade_leaves_hash_alone_on_wrong_password():
-    user = User(email="x@test.dev", password_hash=_legacy("demo123"))
+    stored = hash_password("demo123")
+    user = User(email="x@test.dev", password_hash=stored)
     assert not verify_and_upgrade(user, "wrong")
-    assert user.password_hash == _legacy("demo123")
+    assert user.password_hash == stored
 
 
-def test_login_with_legacy_hash_upgrades_to_argon2id(client, db_session, no_tenant_schema):
-    user = _user(db_session, "legacy@test.dev", _legacy("demo123"))
-    res = _login(client, "legacy@test.dev", "demo123")
-    assert res.status_code == 200, res.text
-    db_session.refresh(user)
-    assert user.password_hash.startswith("$argon2id$")
-    assert verify_password("demo123", user.password_hash)
-    # The upgraded hash still logs in
-    assert _login(client, "legacy@test.dev", "demo123").status_code == 200
+def test_verify_and_upgrade_rehashes_outdated_argon2_parameters():
+    from argon2 import PasswordHasher
+
+    weak = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1).hash("demo123")
+    user = User(email="y@test.dev", password_hash=weak)
+    assert needs_rehash(weak)
+    assert verify_and_upgrade(user, "demo123")
+    assert user.password_hash != weak
+    assert not needs_rehash(user.password_hash)
 
 
 def test_login_with_argon2_hash_and_wrong_password(client, db_session, no_tenant_schema):
@@ -78,11 +70,11 @@ def test_login_with_argon2_hash_and_wrong_password(client, db_session, no_tenant
     assert _login(client, "argon@test.dev", "demo124").status_code == 401
 
 
-def test_wrong_password_on_legacy_hash_fails_and_keeps_hash(client, db_session):
-    user = _user(db_session, "legacy2@test.dev", _legacy("demo123"))
-    assert _login(client, "legacy2@test.dev", "nope").status_code == 401
+def test_retired_sha256_hash_cannot_log_in_and_is_untouched(client, db_session):
+    user = _user(db_session, "retired@test.dev", RETIRED_SHA256_SHAPE)
+    assert _login(client, "retired@test.dev", "demo123").status_code == 401
     db_session.refresh(user)
-    assert user.password_hash == _legacy("demo123")
+    assert user.password_hash == RETIRED_SHA256_SHAPE
 
 
 def test_google_only_user_cannot_password_login_and_is_untouched(client, db_session):
