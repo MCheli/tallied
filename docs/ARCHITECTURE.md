@@ -144,7 +144,7 @@ AI paths are tested with recorded responses, never with live calls in CI. `fixtu
 
 - Secrets only in environment variables (`backend/.env` locally, the server's env in production). Never in code, fixtures or docs.
 - Provider credentials (SimpleFIN access URL, anything similar) are encrypted at rest with `FINANCE_CREDENTIAL_KEY`.
-- Inbound webhooks (email receipts) verify a shared secret with a constant-time compare and identify the tenant from something the sender cannot forge.
+- Inbound webhooks (email receipts) verify a shared secret with a constant-time compare and identify the tenant from something the sender cannot forge: the SMTP envelope sender, accepted by the email worker only when Cloudflare recorded SPF or DKIM pass for it (`workers/email-receipt/src/auth.ts`).
 - Outbound requests to user-supplied URLs (webhooks) refuse private and link-local addresses.
 - Dev mode refuses to start against a non-local database. Production refuses to start with default secrets.
 - Rate limiting covers login and every authenticated route, not only API keys.

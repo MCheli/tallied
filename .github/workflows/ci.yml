@@ -79,6 +79,10 @@ jobs:
           cd frontend
           npm run lint
 
+      - name: Email receipt worker tests (sender authentication)
+        working-directory: workers/email-receipt
+        run: node --test test/
+
   migrate:
     name: Migrate an empty database
     runs-on: ubuntu-latest
