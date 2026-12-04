@@ -148,15 +148,17 @@ def ensure_runner_role(schema: str) -> str:
 def _ensure_role(conn: Connection, role: str, schema: str) -> None:
     exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": role}).scalar()
     if not exists:
+        # A new role holds no grants of its own; what PUBLIC may do in `public` is locked down by
+        # scripts/setup_postgres_roles.py (no table grants to PUBLIC).
         conn.execute(text(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"))
-        conn.execute(text(f"REVOKE ALL ON SCHEMA public FROM {role}"))
-        conn.execute(text(f"REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {role}"))
         logger.info("Created %s role", role)
     # Every first use in a process: LOGIN with the derived password (roles made before 2026-12-04 were
     # NOLOGIN and used through SET ROLE) and the role's own defaults, in case a query ever ran without ours.
+    # Only attributes a CREATEROLE non-superuser may name: on PostgreSQL 16 even NOSUPERUSER, NOCREATEDB,
+    # NOREPLICATION or NOBYPASSRLS in ALTER ROLE need that privilege. CREATE ROLE above set them, and an app
+    # role without them cannot grant them back.
     conn.execute(
-        text(f"ALTER ROLE {role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION NOBYPASSRLS "
-             f"CONNECTION LIMIT {RUNNER_CONNECTION_LIMIT} PASSWORD :pw"),
+        text(f"ALTER ROLE {role} LOGIN NOCREATEROLE NOINHERIT CONNECTION LIMIT {RUNNER_CONNECTION_LIMIT} PASSWORD :pw"),
         {"pw": runner_password(role)},
     )
     conn.execute(text(f'ALTER ROLE {role} SET search_path TO "{schema}"'))
