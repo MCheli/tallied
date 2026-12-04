@@ -81,7 +81,7 @@ jobs:
 
       - name: Email receipt worker tests (sender authentication)
         working-directory: workers/email-receipt
-        run: node --test test/
+        run: node --test "test/*.test.ts"
 
   migrate:
     name: Migrate an empty database
