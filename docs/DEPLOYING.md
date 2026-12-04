@@ -100,7 +100,7 @@ Uploaded documents are not stored; only extracted data is. Provider credentials 
 
 ## Email receipts worker
 
-`workers/email-receipt/` is a Cloudflare Email Worker. Deploy with `wrangler deploy` from that directory with `EMAIL_WEBHOOK_SECRET` (same value as `FINANCE_EMAIL_WEBHOOK_SECRET`) and `TALLIED_API_URL=https://money.markcheli.com` as worker secrets. The receipt address users forward to is configured in Cloudflare Email Routing. Each user registers the address they forward *from* on Settings → Email Receipts; a receipt from an unregistered address is rejected with 422.
+`workers/email-receipt/` is a Cloudflare Email Worker. Deploy with `wrangler deploy` from that directory with `EMAIL_WEBHOOK_SECRET` (same value as `FINANCE_EMAIL_WEBHOOK_SECRET`) and `TALLIED_API_URL=https://money.markcheli.com` as worker secrets. The receipt address users forward to is configured in Cloudflare Email Routing. Each user registers the address they forward *from* on Settings → Email Receipts; a receipt from an unregistered address is rejected with 422. Before calling the API the worker requires Cloudflare's receiving server (`mx.cloudflare.net`, override with the `TRUSTED_AUTHSERV_IDS` var) to have recorded SPF pass for the envelope sender or DKIM pass for its domain, in an `Authentication-Results`/`ARC-Authentication-Results` header above Cloudflare's own `Received:` line (`src/auth.ts`); anything else is rejected at SMTP time and `wrangler tail` shows `Receipt refused: <reason>`. Tests: `npm test` in `workers/email-receipt` (also in CI).
 
 ## Troubleshooting
 

@@ -155,12 +155,19 @@ requirements:
       - "A receipt forwarded from a registered address creates one transaction with merchant, amount, date and category, and a receipt row with status parsed; a failed parse is a receipt row with status failed and the error."
       - "The tenant is resolved from the SMTP envelope sender against the owner's registered addresses, never from a From: line inside the body; the webhook secret is compared in constant time."
       - "Registering an address another tenant already registered fails without revealing that fact."
+      - "The email worker imports nothing unless Cloudflare's receiving server recorded SPF pass for the envelope sender or DKIM pass for its domain; results headers below Cloudflare's own Received: line (sender-controlled) or from another authserv-id are ignored, and a message without them is rejected at SMTP time (node --test in workers/email-receipt, run in CI)."
     status: done
     evidence:
       - backend/tests/test_api/test_statements_and_forecast.py::test_inbound_receipt_is_queued_then_processed
       - backend/tests/test_ai.py::test_receipt_parse_returns_error_for_non_receipts
       - backend/tests/test_ai.py::test_receipt_to_transaction
+      - workers/email-receipt/test/auth.test.ts#forged results below Cloudflare's Received line are ignored
+      - workers/email-receipt/test/auth.test.ts#forged results are ignored even when Cloudflare added none of that kind
+      - workers/email-receipt/test/auth.test.ts#SPF pass for the envelope sender is accepted
+      - workers/email-receipt/test/auth.test.ts#no pass at all is refused
+      - workers/email-receipt/src/auth.ts
     notes:
+      - "2026-12-04 (#194): the envelope sender was trusted as-is, and Email Routing only rejects mail failing the claimed domain's DMARC policy (many mailbox domains publish p=none), so a forged sender could be imported into that household. The worker now requires SPF or DKIM pass for that sender (src/auth.ts)."
       - "2026-10-29: DEC-4 'fix auth only'; SEC-2 and SEC-7."
       - "2026-10-29: attribution now from the envelope sender only; secret compared in constant time. Parse and duplicate-message behaviour pending."
       - "2026-10-29: the webhook stores the receipt and returns 202; parsing and the transaction write run in a background task; failures land as status=failed with the error."

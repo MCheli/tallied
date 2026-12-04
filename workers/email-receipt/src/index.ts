@@ -7,9 +7,14 @@
  * 3. In Cloudflare dashboard → Email Routing → Email Workers, route receipts@yourdomain to this worker
  */
 
+import { DEFAULT_AUTHSERV_IDS, senderIsAuthenticated } from "./auth";
+
 export interface Env {
   TALLIED_API_URL: string;
   EMAIL_WEBHOOK_SECRET: string;
+  // Optional, comma-separated: the authserv-ids whose Authentication-Results are trusted
+  // (default mx.cloudflare.net, Email Routing's receiving server).
+  TRUSTED_AUTHSERV_IDS?: string;
 }
 
 export default {
@@ -20,6 +25,16 @@ export default {
 
     // Read the raw email body
     const rawBody = await new Response(message.raw).text();
+
+    // The envelope sender is only a claim: import nothing unless Cloudflare saw SPF or DKIM
+    // pass for that address (auth.ts). Rejected at SMTP time, so no bounce is generated here.
+    const trusted = env.TRUSTED_AUTHSERV_IDS ? env.TRUSTED_AUTHSERV_IDS.split(",") : DEFAULT_AUTHSERV_IDS;
+    const verdict = senderIsAuthenticated(rawBody, fromEmail, trusted);
+    if (!verdict.ok) {
+      console.warn(`Receipt refused: ${verdict.reason}`);
+      message.setReject("Sender could not be authenticated (SPF or DKIM must pass for the sending address)");
+      return;
+    }
 
     // Attribute the receipt to the SMTP envelope sender only. Headers and the
     // body of a forwarded message are under the sender's control and can be forged.
