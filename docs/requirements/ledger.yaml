@@ -835,21 +835,22 @@ requirements:
     notes:
       - "2026-10-29: hmac.compare_digest in email_import; validate_webhook_url in webhook_service."
   - id: NFR-SEC-004
-    title: Passwords hashed with argon2id; legacy SHA-256 hashes upgraded on login
+    title: Passwords hashed with argon2id only; the legacy SHA-256 format is retired
     job: platform
     area: security
     priority: p0
     done_means:
-      - "New local passwords are argon2id (`$argon2id$`, salted); a stored legacy unsalted SHA-256 hex digest still verifies and is rewritten as argon2id on the first successful login; a wrong password fails and leaves the hash alone; a Google-only user (empty hash) can never password-login (unit tests on POST /auth/login). No SHA-256 fallback remains for new hashes (CodeQL alert #13)."
+      - "Local passwords are argon2id (`$argon2id$`, salted); a hash with outdated argon2 parameters is rewritten on the next successful login; a wrong password fails and leaves the hash alone; a stored unsalted SHA-256 hex digest (the retired format) never verifies; a Google-only user (empty hash) can never password-login (unit tests on POST /auth/login). No SHA-256 code remains on the password path (CodeQL alerts #13, #21, #22)."
     status: done
     evidence:
       - backend/tests/test_api/test_password_hashing.py::test_new_hash_is_argon2id_and_round_trips
-      - backend/tests/test_api/test_password_hashing.py::test_login_with_legacy_hash_upgrades_to_argon2id
-      - backend/tests/test_api/test_password_hashing.py::test_wrong_password_on_legacy_hash_fails_and_keeps_hash
+      - backend/tests/test_api/test_password_hashing.py::test_verify_and_upgrade_rehashes_outdated_argon2_parameters
+      - backend/tests/test_api/test_password_hashing.py::test_retired_sha256_hash_cannot_log_in_and_is_untouched
       - backend/tests/test_api/test_password_hashing.py::test_google_only_user_cannot_password_login_and_is_untouched
       - backend/app/services/passwords.py
     notes:
-      - "2026-10-31: services/passwords.py; the seed writes argon2id. users.password_hash is an unbounded VARCHAR, so no migration. The legacy SHA-256 verify path stays until no legacy hashes remain; API keys keep peppered HMAC-SHA-256 (high-entropy tokens)."
+      - "2026-10-31: services/passwords.py; the seed writes argon2id. users.password_hash is an unbounded VARCHAR, so no migration. API keys keep peppered HMAC-SHA-256 (high-entropy tokens)."
+      - "2026-12-04 (#197): production and demo databases counted zero non-argon2 password hashes, so the SHA-256 verify path and its test fixture were removed."
   - id: NFR-SEC-005
     title: Webhooks re-check their target, cross-origin writes refused, DB credentials expire in Postgres
     job: platform
