@@ -50,7 +50,7 @@ Tallied is a household app, but it was built multi-tenant and that structure sta
 - A request's tenant comes from the JWT cookie `tallied_token` or an `X-API-Key` header (`get_tenant_context`). `get_tenant_db` opens a session with `search_path = "<tenant>", public` and re-applies it on every new transaction. The pool `checkout` listener in `database.py` resets `search_path` to `public` so nothing leaks between requests.
 - Code that needs a tenant session outside a request (scheduler, email webhook, seed) must use the same helper, not its own `SET search_path`. A single `SET` is undone by the checkout reset after the next commit; this bit the seed in October 2026.
 - Tenant schema names are validated against `Tenant.validate_schema_name` before they are interpolated into SQL. Nothing else from a request is ever interpolated into SQL.
-- The SQL runner on the Database page runs with `search_path` limited to the tenant schema, in a read-only transaction, under a statement timeout, as a role with no privileges on `public`. It must never be able to read platform tables or call superuser functions.
+- The SQL runner on the Database page runs with `search_path` limited to the tenant schema, in a read-only transaction, under a statement timeout, on its own connection logged in as the tenant's `tallied_sql_runner_<schema>` role (member of nothing, no privileges on `public`, SELECT on that schema only; never the app role's connection). It must never be able to read platform tables or call superuser functions.
 
 ## Auth
 

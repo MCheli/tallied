@@ -84,3 +84,69 @@ class TestSqlRunnerPerTenantRole:
             legacy = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": LEGACY_SHARED_ROLE}).scalar()
         assert can_read is False
         assert legacy is None
+
+
+class TestSqlRunnerOwnLogin:
+    """Since 2026-12-04 (#193) the query runs on a connection logged in as the tenant's runner role, never on
+    the application role's connection, so even SQL that skips the validator has only that tenant's SELECT."""
+
+    def test_the_page_runs_as_the_tenant_runner_login(self, client, seed_test_data, e2e_setup):
+        from app.services.sql_runner import runner_role
+
+        resp = _run(client, "SELECT session_user AS s, current_user AS c")
+        assert resp.status_code == 200, resp.text
+        row = resp.json()["rows"][0]
+        assert row["s"] == row["c"] == runner_role(e2e_setup["tenant_schema"])
+
+    def test_runner_role_is_a_login_with_no_memberships(self, pg_engine, seed_test_data, e2e_setup):
+        from sqlalchemy import text
+
+        from app.services.sql_runner import ensure_runner_role
+
+        role = ensure_runner_role(e2e_setup["tenant_schema"])
+        with pg_engine.connect() as conn:
+            attrs = conn.execute(text(
+                "SELECT rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolconnlimit "
+                "FROM pg_roles WHERE rolname = :r"), {"r": role}).one()
+            member_of = conn.execute(text(
+                "SELECT count(*) FROM pg_auth_members m JOIN pg_roles u ON u.oid = m.member WHERE u.rolname = :r"),
+                {"r": role}).scalar()
+        assert attrs.rolcanlogin is True
+        assert not (attrs.rolsuper or attrs.rolcreaterole or attrs.rolcreatedb or attrs.rolbypassrls)
+        assert 0 < attrs.rolconnlimit <= 5
+        assert member_of == 0
+
+    @pytest.mark.parametrize("sql", [
+        "SELECT email FROM public.users",
+        "SELECT * FROM {other}.accounts",
+        "RESET ROLE",
+        "INSERT INTO accounts (name) VALUES ('x')",
+        "SELECT set_config('default_transaction_read_only', 'off', false)",
+    ])
+    def test_unvalidated_sql_on_the_runner_connection_is_refused_by_postgres(
+            self, seed_test_data, second_tenant_setup, e2e_setup, sql):
+        """Straight on the runner's connection, past validate_sql: Postgres itself refuses or the statement
+        gains nothing (RESET ROLE and set_config leave the login role and its read-only transaction)."""
+        from sqlalchemy import text
+        from sqlalchemy.exc import DBAPIError
+
+        from app.services.sql_runner import _runner_engine, ensure_runner_role
+
+        role = ensure_runner_role(e2e_setup["tenant_schema"])
+        ensure_runner_role(second_tenant_setup["tenant_schema"])
+        statement = sql.format(other=f'"{second_tenant_setup["tenant_schema"]}"')
+        with _runner_engine(role).connect() as conn:
+            try:
+                conn.execute(text(statement))
+            except DBAPIError as e:
+                msg = str(e.orig).lower()
+                assert "permission denied" in msg or "read-only transaction" in msg, msg
+                return
+            conn.commit()  # keep whatever the statement changed for the session
+            # It ran (RESET ROLE, set_config): the session is still the runner and still has nothing more.
+            assert conn.execute(text("SELECT session_user")).scalar() == role
+            assert conn.execute(text("SELECT current_user")).scalar() == role
+            for denied in ("SELECT email FROM public.users", "INSERT INTO accounts (name) VALUES ('x')"):
+                with pytest.raises(DBAPIError, match="permission denied|read-only transaction"):
+                    conn.execute(text(denied))
+                conn.rollback()

@@ -27,6 +27,7 @@ FINANCE_GOOGLE_CLIENT_ID=...                    # Google SSO; redirect URI https
 FINANCE_GOOGLE_CLIENT_SECRET=...
 FINANCE_BASE_URL=https://money.markcheli.com
 FINANCE_DEV_MODE=false
+FINANCE_SQL_RUNNER_SECRET=<48 random bytes>     # derives the Database page's per-tenant login passwords
 FINANCE_ANTHROPIC_API_KEY=sk-ant-...            # document import, receipts, valuations
 FINANCE_AI_MODEL_IMPORT=claude-opus-5-5         # document import (default)
 FINANCE_AI_MODEL_FAST=claude-sonnet-5-5         # receipts, review chat, valuations (default)
@@ -48,7 +49,9 @@ docker exec tallied bash -c "cd /app && PYTHONPATH=backend python scripts/setup_
 
 prints a connection string for the `tallied_app` role; put it in `DATABASE_URL` and restart `tallied`. Keep the superuser URL for `pg_dump` and manual work. Migrations run as whatever `DATABASE_URL` is, so `tallied_app` keeps `CREATE` on the database and ownership of tenant schemas (the script does this).
 
-The SQL runner on the Database page executes queries as `tallied_sql_runner_<tenant schema>`, one role per tenant with no login, no privileges on `public` and SELECT on that tenant's schema only, which the app creates on demand. Nothing to configure. The shared `tallied_sql_runner` role used before 2026-10-31 is dropped the first time a query runs; if the app role cannot drop it, the log says so and gives the SQL to run as the superuser.
+With `TALLIED_APP_PASSWORD` in the environment (e.g. `docker exec -e TALLIED_APP_PASSWORD=...`), the script uses that password and prints no secret; it also moves the platform tables to `tallied_app`, since migrations alter them.
+
+The SQL runner on the Database page logs in on its own connection as `tallied_sql_runner_<tenant schema>`: one login role per tenant, a member of nothing, with no privileges on `public`, SELECT on that tenant's schema only, a connection limit of 3 and read-only, 5-second, tenant-only `search_path` defaults. The app (which needs CREATEROLE for this and for the `tld_*` credentials) creates the role on demand and sets its password, derived from `FINANCE_SQL_RUNNER_SECRET` (falls back to `FINANCE_SECRET_KEY`; set it to its own random value, `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`). Changing the secret is safe: each process sets the new password on its first query. `pg_hba.conf` must admit `/^tallied_sql_runner_` only from the Docker network (`docker/postgres/pg_hba.conf` does), because port 5432 is public. Roles made before 2026-12-04 were NOLOGIN and used through `SET ROLE` from the app's connection; they are switched to LOGIN on first use. The shared `tallied_sql_runner` role used before 2026-10-31 is dropped the first time a query runs; if the app role cannot drop it, the log says so and gives the SQL to run as the superuser.
 
 ## First boot and first user
 
@@ -129,7 +132,7 @@ The same image in demo mode, on its own database, holding only the Claudius seed
 | `tallied-demo-db` | `postgres:16-alpine`, volume `tallied_demo_db_data`, no published port |
 | `tallied-demo` | `ghcr.io/mcheli/tallied:latest` with `FINANCE_DEMO_MODE=true` and `APP_ROLE=web` (no scheduler). The entrypoint runs migrations, then `scripts/seed_test_data.py --reset`, then gunicorn. |
 
-- Its environment is listed in the compose file, not taken from `.env`: `DATABASE_URL` (the demo database, as its owner), `FINANCE_SECRET_KEY`, `FINANCE_API_KEY_PEPPER` and `FINANCE_CREDENTIAL_KEY` (its own, from `TALLIED_DEMO_*` in `.env`), `FINANCE_BASE_URL=https://money-demo.markcheli.com`, `FINANCE_CORS_ORIGINS`, `FINANCE_DEMO_MODE=true`.
+- Its environment is listed in the compose file, not taken from `.env`: `DATABASE_URL` (the demo database as its own `tallied_app` role, not the owner/superuser `tallied_demo`, since 2026-12-04; set up with `scripts/setup_postgres_roles.py` and `TALLIED_APP_PASSWORD`, run once in the demo container while it still had the owner URL), `FINANCE_SQL_RUNNER_SECRET`, `FINANCE_SECRET_KEY`, `FINANCE_API_KEY_PEPPER` and `FINANCE_CREDENTIAL_KEY` (its own, from `TALLIED_DEMO_*` in `.env`), `FINANCE_BASE_URL=https://money-demo.markcheli.com`, `FINANCE_CORS_ORIGINS`, `FINANCE_DEMO_MODE=true`.
 - Fresh data: the server crontab restarts `tallied-demo` at 08:00 UTC each day, and the restart reseeds; the site answers 502 for the few seconds that takes.
 - Production shows the demo link when `FINANCE_DEMO_URL=https://money-demo.markcheli.com` is set on `tallied`.
 - NGINX: a server block for `money-demo.markcheli.com` proxying to `tallied-demo:8000`, with the wildcard certificate. DNS: a proxied A record like `money`'s. (`demo.money.markcheli.com` would need a second-level certificate, which is why the name is flat.)

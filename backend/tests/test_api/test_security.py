@@ -353,3 +353,22 @@ def test_sql_runner_without_createrole_is_unavailable_not_a_crash():
         with pytest.raises(sql_runner.RunnerUnavailable, match="CREATEROLE"):
             sql_runner.ensure_runner_role("tenant_nocreate1")
     assert "tenant_nocreate1" not in sql_runner._granted_schemas
+
+
+def test_sql_runner_passwords_differ_per_tenant_and_follow_the_secret():
+    """Runner login passwords are derived, not stored: stable for a role, distinct between roles, and changed by
+    FINANCE_SQL_RUNNER_SECRET (#193)."""
+    from app.config import settings
+    from app.services import sql_runner
+
+    sql_runner.runner_password.cache_clear()
+    try:
+        a = sql_runner.runner_password("tallied_sql_runner_tenant_a")
+        assert a == sql_runner.runner_password("tallied_sql_runner_tenant_a")
+        assert a != sql_runner.runner_password("tallied_sql_runner_tenant_b")
+        assert len(a) >= 40
+        with patch.object(settings, "sql_runner_secret", "another-secret"):
+            sql_runner.runner_password.cache_clear()
+            assert sql_runner.runner_password("tallied_sql_runner_tenant_a") != a
+    finally:
+        sql_runner.runner_password.cache_clear()
