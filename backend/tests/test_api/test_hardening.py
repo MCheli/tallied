@@ -43,9 +43,13 @@ def test_delivery_refuses_a_host_that_now_resolves_to_a_private_address():
     assert result == {"success": False, "error": "Webhook URL must point at a public host"}
 
 
-@pytest.mark.parametrize("ip", ["100.64.0.5", "192.0.0.1", "198.18.0.1", "224.0.0.251", "ff02::1", "fd00::1", "::1"])
+@pytest.mark.parametrize(
+    "ip",
+    ["100.64.0.5", "192.0.0.1", "198.18.0.1", "224.0.0.251", "ff02::1", "fd00::1", "::1", "64:ff9b::a00:1", "::a00:1"],
+)
 def test_delivery_refuses_non_global_ranges_beyond_rfc1918(ip):
-    """Shared/CGNAT (Tailscale), benchmarking, multicast and IPv6 local ranges are not public either."""
+    """Shared/CGNAT (Tailscale), benchmarking, multicast, IPv6 local and reserved ranges (NAT64,
+    IPv4-compatible) are not public either."""
     def handler(request):
         raise AssertionError("no request may leave for a non-public address")
 
