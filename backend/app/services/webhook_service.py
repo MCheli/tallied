@@ -50,7 +50,9 @@ def _resolve_public(url: str) -> tuple[str | None, list]:
     if not addresses:
         return "Webhook host could not be resolved", []
     for addr in addresses:
-        if addr.is_private or addr.is_loopback or addr.is_link_local or addr.is_multicast or addr.is_reserved or addr.is_unspecified:
+        # is_global covers private, loopback, link-local, reserved, unspecified and the shared/CGNAT
+        # range 100.64.0.0/10 (Tailscale) in one check; multicast is not in that registry, so test it too.
+        if not addr.is_global or addr.is_multicast:
             return "Webhook URL must point at a public host", []
     return None, addresses
 
