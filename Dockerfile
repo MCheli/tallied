@@ -20,7 +20,7 @@
 # Stage 1: Build frontend
 # ═══════════════════════════════════════════════════════════════════════════════
 # Exact patch pins: Node 20 is EOL; 24.22.3 is the 24.x with the 2026-11-11 security fixes (HTTP/2, TLS, mTLS).
-FROM node:24.22.3-alpine3.24 AS frontend-builder
+FROM node:24.23.0-alpine3.24 AS frontend-builder
 
 WORKDIR /build
 COPY frontend/package*.json ./
