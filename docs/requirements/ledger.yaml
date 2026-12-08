@@ -1406,6 +1406,24 @@ requirements:
       - artifacts/screens/demo/settings/desktop.png
       - artifacts/screens/demo/dashboard/mobile.png
 
+  - id: DEMO-002
+    title: Neither the app nor the demo is indexed by search engines
+    job: platform
+    area: security
+    priority: p2
+    visible: false
+    done_means:
+      - "Every response, real app and demo alike (SPA shell, files and API), carries X-Robots-Tag: noindex, nofollow, and index.html has <meta name=\"robots\" content=\"noindex, nofollow\">."
+      - "/robots.txt is a real text/plain file that allows crawling (User-agent: * / Disallow:), so a search engine can fetch the pages, see the noindex and drop them; /sitemap.xml is a 404, not the app shell."
+    status: done
+    evidence:
+      - backend/tests/test_spa_serving.py::test_every_response_is_noindex_outside_demo_mode
+      - backend/tests/test_spa_serving.py::test_index_html_asks_not_to_be_indexed
+      - backend/tests/test_spa_serving.py::test_robots_txt_is_served_and_sitemap_is_404
+      - backend/tests/test_spa_serving.py::test_the_real_robots_txt_allows_crawling_so_noindex_is_seen
+    notes:
+      - "2026-12-08: an audit found money.markcheli.com sent no noindex (only the demo did) and both hosts answered /robots.txt and /sitemap.xml with the app shell."
+
   - id: LOGIN-001
     title: The login page introduces Tallied and links to the demo
     job: platform
