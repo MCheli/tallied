@@ -151,12 +151,15 @@ if not settings.dev_mode:
 
 
 # Baseline browser hardening. SAMEORIGIN, not DENY: the frontend embeds the Scalar reference in an iframe.
+# Every deployment (the real app and the demo) stays out of search indexes; robots.txt still allows
+# crawling so a search engine can see the noindex and drop anything it already has.
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
         return response
 
 
@@ -253,10 +256,9 @@ class RateLimitHeaderMiddleware(BaseHTTPMiddleware):
 
 v1.add_middleware(RateLimitHeaderMiddleware)
 
-from app.demo import DemoReadOnlyMiddleware, NoIndexMiddleware
+from app.demo import DemoReadOnlyMiddleware
 
-v1.add_middleware(DemoReadOnlyMiddleware)  # both act only when settings.demo_mode is on
-app.add_middleware(NoIndexMiddleware)
+v1.add_middleware(DemoReadOnlyMiddleware)  # acts only when settings.demo_mode is on
 
 from app.middleware.usage_logger import UsageLoggerMiddleware
 
@@ -341,8 +343,9 @@ REVALIDATE = {"Cache-Control": "no-cache"}
 
 
 def spa_response(static_dir: Path, full_path: str):
-    """A file from the built SPA, or index.html for any client route. An unknown /api path is a JSON 404, not the app."""
-    if full_path == "api" or full_path.startswith("api/"):
+    """A file from the built SPA, or index.html for any client route. An unknown /api path is a JSON 404, not the app,
+    and so is /sitemap.xml: there is nothing to list, and a crawler should not get the app shell for it."""
+    if full_path == "api" or full_path.startswith("api/") or full_path == "sitemap.xml":
         return JSONResponse({"detail": "Not Found"}, status_code=404)
     root = os.path.realpath(static_dir)
     file_path = os.path.realpath(os.path.join(root, full_path))

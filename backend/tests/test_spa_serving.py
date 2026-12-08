@@ -1,5 +1,7 @@
 """The built SPA: index.html and the manifest revalidate on every load (so a Home Screen app picks up
 a new release), hashed bundles and icons do not, and unknown /api paths stay JSON 404s."""
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -42,6 +44,32 @@ def test_unknown_api_path_is_json_404(tmp_path):
     res = _client(_static(tmp_path)).get("/api/v2/nothing")
     assert res.status_code == 404
     assert res.json() == {"detail": "Not Found"}
+
+
+def test_robots_txt_is_served_and_sitemap_is_404(tmp_path):
+    static = _static(tmp_path)
+    (static / "robots.txt").write_text("User-agent: *\nDisallow:\n")
+    client = _client(static)
+    res = client.get("/robots.txt")
+    assert res.status_code == 200
+    assert res.headers["content-type"].startswith("text/plain")
+    assert res.text == "User-agent: *\nDisallow:\n"
+    assert client.get("/sitemap.xml").status_code == 404
+
+
+def test_the_real_robots_txt_allows_crawling_so_noindex_is_seen():
+    robots = Path(__file__).parents[2] / "frontend" / "public" / "robots.txt"
+    assert robots.read_text() == "User-agent: *\nDisallow:\n"
+
+
+def test_every_response_is_noindex_outside_demo_mode(client):
+    for path in ("/api/v1/health", "/api/v1/auth/config", "/api/v1/nothing"):
+        assert client.get(path).headers["X-Robots-Tag"] == "noindex, nofollow", path
+
+
+def test_index_html_asks_not_to_be_indexed():
+    index = (Path(__file__).parents[2] / "frontend" / "index.html").read_text()
+    assert '<meta name="robots" content="noindex, nofollow" />' in index
 
 
 def test_path_outside_static_dir_falls_back_to_index(tmp_path):
