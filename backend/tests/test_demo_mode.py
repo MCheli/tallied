@@ -64,7 +64,6 @@ def test_reads_work_and_pages_are_not_indexed(client, demo):
 
 def test_outside_demo_mode_nothing_changes(client):
     assert client.post("/api/v1/accounts/", json={"id": "x", "name": "X", "institution": "Bank", "account_type": "cash", "display_group": "Cash"}).status_code == 201
-    assert "X-Robots-Tag" not in client.get("/api/v1/accounts/").headers
     assert client.post("/api/v1/auth/demo").status_code == 404
     cfg = client.get("/api/v1/auth/config").json()
     assert cfg["demo_mode"] is False and cfg["demo_url"] is None

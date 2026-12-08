@@ -48,16 +48,6 @@ class DemoReadOnlyMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-class NoIndexMiddleware(BaseHTTPMiddleware):
-    """The demo is linked from the owner's site but should not be indexed as if it were a product."""
-
-    async def dispatch(self, request: Request, call_next):
-        response = await call_next(request)
-        if settings.demo_mode:
-            response.headers["X-Robots-Tag"] = "noindex, nofollow"
-        return response
-
-
 def client_ip(request: Request) -> str:
     """The visitor's address. Cloudflare sets CF-Connecting-IP; NGINX passes it through."""
     return request.headers.get("CF-Connecting-IP") or (request.client.host if request.client else "unknown")
