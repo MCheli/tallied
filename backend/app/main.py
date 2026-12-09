@@ -340,6 +340,18 @@ STATIC_DIR = Path(__file__).parent.parent.parent / "static"
 # index.html and the manifest name the hashed bundles; without this a Home Screen app on iOS can keep
 # a cached index.html (heuristic freshness) and run the previous release. Hashed /assets stay cacheable.
 REVALIDATE = {"Cache-Control": "no-cache"}
+# Vite names every file under /assets by its content hash, so a URL never changes meaning: cache it for good.
+IMMUTABLE = "public, max-age=31536000, immutable"
+
+
+class HashedAssets(StaticFiles):
+    """The built bundles. Only a file that exists is immutable; a 404 for a chunk a deploy removed is not."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            response.headers["Cache-Control"] = IMMUTABLE
+        return response
 
 
 def spa_response(static_dir: Path, full_path: str):
@@ -356,7 +368,7 @@ def spa_response(static_dir: Path, full_path: str):
 
 
 if STATIC_DIR.exists():
-    app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="static-assets")
+    app.mount("/assets", HashedAssets(directory=str(STATIC_DIR / "assets")), name="static-assets")
 
     @app.get("/{full_path:path}")
     async def serve_spa(request: Request, full_path: str):

@@ -1234,6 +1234,29 @@ requirements:
     notes:
       - "2026-10-30: the owner tapped 401(k) on a phone and nothing happened, after six deploys that day."
 
+  - id: UPDATE-CHECK-001
+    title: The Home Screen app picks up a new release by itself, without losing anything being typed
+    job: platform
+    area: frontend
+    priority: p1
+    visible: true
+    done_means:
+      - "When the app becomes visible, regains focus, is restored from the back/forward cache, or every 5 minutes while visible (at most once per 30 s), it fetches / and compares the hashed entry script with the one it loaded. An error, a non-200, a redirect or a page without one does nothing."
+      - "On a new build with nothing in progress it reloads at once. With a changed field, a focused text field, or an open dialog, sheet or drawer, it shows 'New version available · Refresh' and reloads by itself the next time the page becomes visible with nothing in progress. Never twice for the same build within 60 s; no service worker."
+      - "index.html, every client route and the manifest are served Cache-Control: no-cache; hashed /assets files are public, max-age=31536000, immutable (a missing chunk's 404 is not); index.html loads no unhashed script or stylesheet."
+    status: done
+    evidence:
+      - frontend/tests/update-check.spec.ts#shows the banner while a dialog is open, then reloads once it is closed and the page is visible again
+      - frontend/tests/update-check.spec.ts#counts a field the user changed as dirty until it is reverted or gone
+      - frontend/tests/update-check.spec.ts#reloads once per build within a minute
+      - backend/tests/test_spa_serving.py::test_hashed_assets_are_immutable_and_a_missing_chunk_is_not
+      - backend/tests/test_spa_serving.py::test_index_html_loads_no_unhashed_script_or_stylesheet
+      - backend/tests/test_spa_serving.py::test_client_routes_get_index_html_that_revalidates
+      - scripts/build_smoke.mjs
+      - artifacts/screens/update-check/mobile.png
+    notes:
+      - "2026-12-09: the owner's installed iPhone web apps kept showing old builds after deploys until swiped closed. build_smoke.mjs runs the flow on the real bundle at iPhone size (banner while typing, reload once clean); BUILD_SMOKE_SCREENS=1 refreshes the screenshot."
+
   - id: VEH-MARKET-001
     title: A vehicle's line follows its market value over the years, like a price-trend chart
     job: look

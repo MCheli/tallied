@@ -6,6 +6,7 @@ import TenantSwitcher from './components/common/TenantSwitcher.vue'
 import { useAuthStore } from './stores/auth'
 import { useThemeStore } from './stores/theme'
 import { useAppConfig } from './stores/appConfig'
+import { useUpdateCheck } from './composables/useUpdateCheck'
 import {
   LayoutDashboard,
   LogOut,
@@ -39,6 +40,8 @@ const auth = useAuthStore()
 const theme = useThemeStore()
 const appConfig = useAppConfig()
 theme.init()
+// After a deploy: reload into the new build when nothing is in progress, else offer it (UPDATE-CHECK-001).
+const { updateReady, reload } = useUpdateCheck()
 const dark = computed(() => theme.dark)
 
 // Sidebar state
@@ -148,6 +151,12 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
 </script>
 
 <template>
+  <div v-if="updateReady" role="status" data-testid="update-banner"
+    class="print:hidden fixed left-1/2 -translate-x-1/2 bottom-[calc(1rem+env(safe-area-inset-bottom))] z-[110] flex items-center gap-3 rounded-full bg-gray-900 dark:bg-gray-100 pl-4 pr-1.5 py-1.5 text-sm text-white dark:text-gray-900 shadow-lg whitespace-nowrap">
+    New version available
+    <button type="button" class="rounded-full bg-indigo-500 px-3 py-1 font-medium text-white hover:bg-indigo-600" @click="reload">Refresh</button>
+  </div>
+
   <!-- Public routes (login, pending approval): no sidebar -->
   <div v-if="isPublic" class="min-h-dvh safe-top safe-bottom safe-x bg-gray-50 dark:bg-gray-950 text-gray-900 dark:text-gray-100">
     <RouterView />
