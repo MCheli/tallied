@@ -1,11 +1,12 @@
 """The built SPA: index.html and the manifest revalidate on every load (so a Home Screen app picks up
 a new release), hashed bundles and icons do not, and unknown /api paths stay JSON 404s."""
+import re
 from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.main import spa_response
+from app.main import IMMUTABLE, HashedAssets, spa_response
 
 
 def _client(static_dir):
@@ -70,6 +71,31 @@ def test_every_response_is_noindex_outside_demo_mode(client):
 def test_index_html_asks_not_to_be_indexed():
     index = (Path(__file__).parents[2] / "frontend" / "index.html").read_text()
     assert '<meta name="robots" content="noindex, nofollow" />' in index
+
+
+def test_hashed_assets_are_immutable_and_a_missing_chunk_is_not(tmp_path):
+    (tmp_path / "index-abc123.js").write_text("export {}")
+    app = FastAPI()
+    app.mount("/assets", HashedAssets(directory=str(tmp_path)), name="assets")
+    client = TestClient(app)
+    res = client.get("/assets/index-abc123.js")
+    assert res.status_code == 200
+    assert res.headers["cache-control"] == IMMUTABLE == "public, max-age=31536000, immutable"
+    again = client.get("/assets/index-abc123.js", headers={"If-None-Match": res.headers["etag"]})
+    assert again.status_code == 304
+    assert again.headers["cache-control"] == IMMUTABLE
+    gone = client.get("/assets/RetirementView-old.js")
+    assert gone.status_code == 404
+    assert "cache-control" not in gone.headers
+
+
+def test_index_html_loads_no_unhashed_script_or_stylesheet():
+    """Cloudflare gives .js/.css a 4-hour browser TTL: an unhashed one would outlive the HTML that names it.
+    The only script is the Vite entry, which the build replaces with a hashed /assets file."""
+    index = (Path(__file__).parents[2] / "frontend" / "index.html").read_text()
+    refs = re.findall(r'<(?:script|link)\b[^>]*\b(?:src|href)="([^"]+)"', index)
+    assert [r for r in refs if re.search(r"\.(js|css)(\?|$)", r)] == []
+    assert re.findall(r'<script[^>]*src="([^"]+)"', index) == ["/src/main.ts"]
 
 
 def test_path_outside_static_dir_falls_back_to_index(tmp_path):

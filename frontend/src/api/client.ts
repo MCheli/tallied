@@ -138,6 +138,20 @@ export async function fetchJsonNoRetry<T>(url: string, options?: RequestInit): P
   return res.json()
 }
 
+/**
+ * The live index.html, for the new-version check. Null unless it is a plain 200 HTML answer from this
+ * origin: offline, an error, or a redirect (e.g. to a sign-in page) is not a build to compare against.
+ */
+export async function fetchAppShell(): Promise<string | null> {
+  try {
+    const res = await fetch('/', { cache: 'no-store', credentials: 'same-origin', redirect: 'follow' })
+    if (res.status !== 200 || res.redirected || !(res.headers.get('content-type') || '').includes('text/html')) return null
+    return await res.text()
+  } catch {
+    return null
+  }
+}
+
 /** For endpoints that answer 204 or an irrelevant body. */
 export async function fetchVoid(url: string, options?: RequestInit): Promise<void> {
   const res = await request(url, options)

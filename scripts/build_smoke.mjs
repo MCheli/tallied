@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { chromium } from '../frontend/node_modules/playwright/index.mjs'
+import { chromium, devices } from '../frontend/node_modules/playwright/index.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'frontend')
 const dist = path.join(root, 'dist')
@@ -66,8 +66,50 @@ try {
     else console.log(`build-smoke: ${route} ok`)
     await page.close()
   }
-  // Home Screen web app: the built site serves the manifest and every icon it names.
+  // UPDATE-CHECK-001: a Home Screen app resumed after a deploy reloads into the new build, unless the user
+  // has typed something, in which case it offers a banner and reloads once the field is back to clean.
   const base = `http://localhost:${PORT}`
+  const update = []
+  try {
+    const { defaultBrowserType: _webkit, ...iphone } = devices['iPhone 13']  // its viewport, touch and UA, in Chrome
+    const ctx = await browser.newContext(iphone)
+    const page = await ctx.newPage()
+    let loads = 0
+    page.on('load', () => { loads++ })
+    // No backend here: a dev-mode sign-in config gives the login page its email field to type into.
+    await page.route('**/api/v1/auth/config', route => route.fulfill({ json: { dev_mode: true, google_sso: false, demo: false } }))
+    await page.goto(`${base}/login`, { waitUntil: 'load' })
+    await page.waitForSelector('input[type="email"]', { timeout: 10000 })
+    const loaded = await page.evaluate(() => document.querySelector('script[type="module"][src*="/assets/"]')?.getAttribute('src'))
+    if (!loaded) update.push('no hashed entry script in the built index.html')
+    // A newer build goes live: the shell fetched by the check names another entry script; navigations get the real page.
+    await page.route(`${base}/`, async route => {
+      if (route.request().resourceType() !== 'fetch') return route.continue()
+      const html = await (await route.fetch()).text()
+      await route.fulfill({ status: 200, contentType: 'text/html', body: html.replace(loaded, '/assets/index-NEWBUILD.js') })
+    })
+    const resume = () => page.evaluate(() => { document.activeElement?.blur(); document.dispatchEvent(new Event('visibilitychange')) })
+    // 1) Typed into a field: banner, no reload.
+    await page.fill('input[type="email"]', 'claudius@tallied.dev')
+    const before = loads
+    await resume()
+    await page.waitForSelector('[data-testid="update-banner"]', { timeout: 5000 }).catch(() => update.push('dirty form: no update banner'))
+    if (loads !== before) update.push('dirty form: reloaded and lost the typing')
+    // Ledger evidence for the banner (opt-in, so a normal run leaves the committed screenshot alone).
+    if (process.env.BUILD_SMOKE_SCREENS) {
+      await page.screenshot({ path: path.resolve(root, '..', 'artifacts/screens/update-check/mobile.png') })
+    }
+    // 2) Field back to how it was: the next resume reloads.
+    await page.fill('input[type="email"]', '')
+    await Promise.all([page.waitForEvent('load', { timeout: 5000 }).catch(() => update.push('clean page: no reload')), resume()])
+    await ctx.close()
+  } catch (e) {
+    update.push(e.message)
+  }
+  if (update.length) failures.push(`update check: ${update.join(' | ')}`)
+  else console.log('build-smoke: update check ok (banner while typing, reload when clean, iPhone viewport)')
+
+  // Home Screen web app: the built site serves the manifest and every icon it names.
   const homeScreen = []
   try {
     const res = await fetch(`${base}/manifest.webmanifest`)
