@@ -31,6 +31,7 @@ FastAPI + Vue 3 + PostgreSQL (schema per tenant). One household's accounts, tran
 ## Quick start
 
 ```bash
+make setup         # backend/.venv (uv sync --frozen) + node_modules for frontend and workers (pnpm install --frozen-lockfile)
 # Postgres: Docker (make db-start) or, without Docker, Homebrew:
 brew services start postgresql@16     # role tallied / tallied_dev, database tallied
 make seed-test     # drop and rebuild the Claudius Banks tenant from fixtures/
@@ -45,7 +46,7 @@ make ledger-check  # validate the requirements ledger
 make pre-commit    # lint + test + typecheck + test-frontend + build-smoke + ledger-check (same as CI)
 ```
 
-Backend venv: `backend/.venv`. Env: `backend/.env` (prefix `FINANCE_`; see `backend/app/config.py`). Dev login: `claudius@tallied.dev` / `demo123` with `FINANCE_DEV_MODE=true`. API at `/api/v1`, reference at `/api/v1/scalar`.
+Tooling: uv for Python (`backend/pyproject.toml` + `backend/uv.lock`, Python 3.13.18 from `.python-version`; `uv add`/`uv lock`, never pip), pnpm for Node (Node 24.23.0 from `.nvmrc`; `frontend/` and `workers/*` each have their own `pnpm-lock.yaml`; never npm/npx). Backend venv: `backend/.venv` (`uv run <cmd>` from `backend/`). Env: `backend/.env` (prefix `FINANCE_`; see `backend/app/config.py`). Dev login: `claudius@tallied.dev` / `demo123` with `FINANCE_DEV_MODE=true`. API at `/api/v1`, reference at `/api/v1/scalar`.
 
 ## Layout
 

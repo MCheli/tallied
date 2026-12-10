@@ -7,7 +7,7 @@
  *   node scripts/mobile_qa.mjs [base url] [label] [playwright package dir]   # default http://localhost:5173 after
  *   node scripts/mobile_qa.mjs https://money-demo.markcheli.com live playwright demo   # "Enter the demo" sign-in
  *
- * Needs `npx playwright install webkit` in frontend/. Writes .mobile-qa/<label>/<device>/<route>.png
+ * Needs `pnpm exec playwright install webkit` in frontend/. Writes .mobile-qa/<label>/<device>/<route>.png
  * and .mobile-qa/<label>/report.json (git-ignored). Exit code 1 if any check fails.
  *
  * Checks per route: every field renders at >= 16px (iOS zooms smaller ones on focus), the

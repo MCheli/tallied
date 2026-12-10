@@ -4,8 +4,8 @@ How the code is put together and the rules that keep it that way. What the produ
 
 ## Stack
 
-- **Backend** `backend/`: FastAPI, SQLAlchemy 2.0 (`Mapped` / `mapped_column`), Alembic, Pydantic v2, psycopg2, numpy (the planning engine, `engine/retirement_sim.py`). Python 3.13 (`.python-version`, the image and CI); the pinned floors are in `backend/requirements.txt`.
-- **Frontend** `frontend/`: Vue 3 `<script setup lang="ts">`, Vite, Tailwind v4 (`dark:` variants), ECharts via `vue-echarts`, Pinia, Vue Router.
+- **Backend** `backend/`: FastAPI, SQLAlchemy 2.0 (`Mapped` / `mapped_column`), Alembic, Pydantic v2, psycopg2, numpy (the planning engine, `engine/retirement_sim.py`). Python 3.13.18 (`.python-version`, the image and CI); dependencies and their ranges are in `backend/pyproject.toml` (test and lint tools in its `dev` group), exact versions in `backend/uv.lock`, managed with uv (`make setup` runs `uv sync --frozen` into `backend/.venv`; the image installs the lock without the dev group).
+- **Frontend** `frontend/`: Vue 3 `<script setup lang="ts">`, Vite, Tailwind v4 (`dark:` variants), ECharts via `vue-echarts`, Pinia, Vue Router. Node 24.23.0 (`.nvmrc`, the image and CI) and pnpm (version in each `package.json` `packageManager`); `frontend/` and the two `workers/` are separate pnpm projects, each with its own `pnpm-lock.yaml` and an `.npmrc` that keeps peer-dependency conflicts as warnings (npm needed `--legacy-peer-deps`).
 - **Database**: PostgreSQL 16, one schema per tenant plus `public` for platform tables. Tests use SQLite in memory.
 - **AI**: Anthropic Claude for document parsing, receipt parsing and asset valuation, through `backend/app/ai/` (one client, one place to pick models).
 - **Runtime**: one Docker image (`Dockerfile`) that serves the built SPA and the API with gunicorn; `backend/entrypoint.sh` runs `alembic upgrade head` first. The sync scheduler runs in the web process unless `APP_ROLE=web|scheduler` splits it out (`backend/app/scheduler/__main__.py`).

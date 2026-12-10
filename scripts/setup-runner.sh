@@ -29,30 +29,27 @@ else
   green "[setup] backend/.env already exists — skipping"
 fi
 
-# ── 2. Python virtual environment + dependencies ────────────────────────────
-if [ ! -d backend/.venv ]; then
-  yellow "[setup] Creating Python virtual environment..."
-  if command -v uv &>/dev/null; then
-    uv venv backend/.venv --python python3
-    uv pip install -r backend/requirements.txt --python backend/.venv/bin/python
-  else
-    python3 -m venv backend/.venv
-    backend/.venv/bin/pip install --upgrade pip -q
-    backend/.venv/bin/pip install -r backend/requirements.txt -q
-  fi
-  green "[setup] Backend dependencies installed"
-else
-  green "[setup] backend/.venv already exists — skipping"
+# ── 2. Python: backend/.venv from backend/uv.lock (uv sync is idempotent and fast when up to date) ──
+if ! command -v uv &>/dev/null; then
+  yellow "[setup] uv not found — installing uv 0.13.13 for this user..."
+  python3 -m pip install -q --user uv==0.13.13 || pipx install uv==0.13.13
+  export PATH="$HOME/.local/bin:$PATH"
 fi
+yellow "[setup] Syncing backend/.venv from backend/uv.lock..."
+(cd backend && uv sync --frozen)
+green "[setup] Backend dependencies installed"
 
-# ── 3. Frontend dependencies ────────────────────────────────────────────────
-if [ ! -d frontend/node_modules ]; then
-  yellow "[setup] Installing frontend dependencies..."
-  (cd frontend && npm install --no-audit --no-fund --loglevel=error --legacy-peer-deps)
-  green "[setup] Frontend dependencies installed"
-else
-  green "[setup] frontend/node_modules already exists — skipping"
+# ── 3. Node packages: frontend and the two Cloudflare workers, each from its pnpm-lock.yaml ──
+if ! command -v pnpm &>/dev/null; then
+  yellow "[setup] pnpm not found — enabling it through corepack..."
+  corepack enable 2>/dev/null || npm install -g pnpm@10.34.9
 fi
+for d in frontend workers/email-receipt workers/weekly-recap; do
+  yellow "[setup] Installing $d dependencies..."
+  # confirmModulesPurge=false: replace an old npm-made node_modules without a prompt.
+  (cd "$d" && pnpm install --frozen-lockfile --config.confirmModulesPurge=false --reporter=silent)
+done
+green "[setup] Node dependencies installed"
 
 # ── 4. Docker daemon (start if installed but not running) ───────────────────
 if command -v docker &>/dev/null && ! docker info &>/dev/null 2>&1; then

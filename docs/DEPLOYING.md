@@ -100,7 +100,7 @@ Uploaded documents are not stored; only extracted data is. Provider credentials 
 
 ## Email receipts worker
 
-`workers/email-receipt/` is a Cloudflare Email Worker. Deploy with `wrangler deploy` from that directory with `EMAIL_WEBHOOK_SECRET` (same value as `FINANCE_EMAIL_WEBHOOK_SECRET`) and `TALLIED_API_URL=https://money.markcheli.com` as worker secrets. The receipt address users forward to is configured in Cloudflare Email Routing. Each user registers the address they forward *from* on Settings → Email Receipts; a receipt from an unregistered address is rejected with 422. Before calling the API the worker requires Cloudflare's receiving server (`mx.cloudflare.net`, override with the `TRUSTED_AUTHSERV_IDS` var) to have recorded SPF pass for the envelope sender or DKIM pass for its domain, in an `Authentication-Results`/`ARC-Authentication-Results` header above Cloudflare's own `Received:` line (`src/auth.ts`); anything else is rejected at SMTP time and `wrangler tail` shows `Receipt refused: <reason>`. Tests: `npm test` in `workers/email-receipt` (also in CI).
+`workers/email-receipt/` is a Cloudflare Email Worker. Deploy with `wrangler deploy` from that directory with `EMAIL_WEBHOOK_SECRET` (same value as `FINANCE_EMAIL_WEBHOOK_SECRET`) and `TALLIED_API_URL=https://money.markcheli.com` as worker secrets. The receipt address users forward to is configured in Cloudflare Email Routing. Each user registers the address they forward *from* on Settings → Email Receipts; a receipt from an unregistered address is rejected with 422. Before calling the API the worker requires Cloudflare's receiving server (`mx.cloudflare.net`, override with the `TRUSTED_AUTHSERV_IDS` var) to have recorded SPF pass for the envelope sender or DKIM pass for its domain, in an `Authentication-Results`/`ARC-Authentication-Results` header above Cloudflare's own `Received:` line (`src/auth.ts`); anything else is rejected at SMTP time and `wrangler tail` shows `Receipt refused: <reason>`. Deploy: `cd workers/email-receipt && pnpm install --frozen-lockfile && pnpm exec wrangler deploy` (pnpm comes with `corepack enable`, or `make setup` installs every package). Tests: `pnpm test` in `workers/email-receipt` (also in CI).
 
 ## Troubleshooting
 
@@ -118,7 +118,7 @@ Uploaded documents are not stored; only extracted data is. Provider credentials 
 
 - The recipient must be a verified Email Routing destination address on the Cloudflare account, and `RECAP_FROM` must be on a domain with Email Routing enabled.
 - Secrets: `TALLIED_API_KEY` (a **read**-permission key named `weekly-recap-email`), `RECAP_TO`, `TRIGGER_TOKEN`.
-- Deploy: `cd workers/weekly-recap && npm install && CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npx wrangler deploy`.
+- Deploy: `cd workers/weekly-recap && pnpm install --frozen-lockfile && CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... pnpm exec wrangler deploy`. (Until 2026-12-10 this was `npm install` / `npx`; the workers now have `pnpm-lock.yaml` and no `package-lock.json`, so `npm install` would resolve fresh versions.)
 - Send one now: `curl -X POST -H "Authorization: Bearer $TRIGGER_TOKEN" "https://tallied-weekly-recap.<subdomain>.workers.dev/send"`; it answers `sent: <subject>` or `failed: <reason>`.
 - A failed Monday run shows as an error on the worker's Cron Events in the Cloudflare dashboard.
 

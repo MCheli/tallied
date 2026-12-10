@@ -81,11 +81,11 @@ Providers implement the protocol in `backend/app/services/providers/base.py` (`g
 ## 7. A migration
 
 ```bash
-cd backend && source .venv/bin/activate
-alembic revision -m "add_<thing>"
+cd backend
+uv run alembic revision -m "add_<thing>"
 ```
 
-Iterate tenant schemas (pattern in `ARCHITECTURE.md`), use `IF NOT EXISTS` / `IF EXISTS`, and reset `search_path` to `public` at the end. Platform tables are changed directly in `public`. Run `alembic upgrade head` locally and confirm `make test-e2e` still passes. CI migrates an empty database; if your migration cannot run on an empty database, it is wrong.
+Iterate tenant schemas (pattern in `ARCHITECTURE.md`), use `IF NOT EXISTS` / `IF EXISTS`, and reset `search_path` to `public` at the end. Platform tables are changed directly in `public`. Run `uv run alembic upgrade head` locally and confirm `make test-e2e` still passes. CI migrates an empty database; if your migration cannot run on an empty database, it is wrong.
 
 ## 8. Ledger evidence
 
