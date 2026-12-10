@@ -26,11 +26,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # uv installs the Python in .python-version and the locked backend/uv.lock (dev group included).
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.13"
+      # Same uv as the Dockerfile, from PyPI at a pinned version (this repo's Actions policy doesn't
+      # run astral-sh/setup-uv). uv fetches the Python in .python-version (the image's 3.13.x) and
+      # installs the locked backend/uv.lock (dev group included).
+      - name: Install uv
+        run: pipx install uv==0.13.13
 
       - name: Install backend dependencies
         working-directory: backend
@@ -47,18 +47,15 @@ jobs:
       - name: Check requirements ledger
         run: backend/.venv/bin/python scripts/ledger_check.py
 
-      # pnpm at the version in frontend/package.json "packageManager".
-      - name: Set up pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with:
-          package_json_file: frontend/package.json
-
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      # pnpm at frontend/package.json's "packageManager" version, installed the way the Dockerfile's
+      # build stage gets it (this repo's Actions policy doesn't run pnpm/action-setup).
+      - name: Install pnpm
+        run: npm install -g "pnpm@$(node -p "require('./frontend/package.json').packageManager.split('@')[1]")" --no-audit --no-fund
 
       - name: Install frontend dependencies
         working-directory: frontend
@@ -107,11 +104,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # uv installs the Python in .python-version and the locked backend/uv.lock (dev group included).
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.13"
+      # Same uv as the Dockerfile, from PyPI at a pinned version (this repo's Actions policy doesn't
+      # run astral-sh/setup-uv). uv fetches the Python in .python-version (the image's 3.13.x) and
+      # installs the locked backend/uv.lock (dev group included).
+      - name: Install uv
+        run: pipx install uv==0.13.13
 
       - name: Install backend dependencies
         working-directory: backend
