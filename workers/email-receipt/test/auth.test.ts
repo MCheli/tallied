@@ -1,4 +1,4 @@
-// npm test  (node --test "test/*.test.ts"; Node 24 runs TypeScript directly)
+// pnpm test  (node --test "test/*.test.ts"; Node 24 runs TypeScript directly)
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

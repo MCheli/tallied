@@ -18,7 +18,7 @@
  * overflow are reported in the log, not fatal, so the tour stays usable while they are fixed.
  *
  * Uses the installed Google Chrome (channel "chrome") when the bundled Chromium is missing;
- * run `npx playwright install chromium` in frontend/ to use the bundled one instead.
+ * run `pnpm exec playwright install chromium` in frontend/ to use the bundled one instead.
  */
 import { createRequire } from 'node:module';
 import fs from 'node:fs';

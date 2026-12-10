@@ -19,14 +19,16 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # Stage 1: Build frontend
 # ═══════════════════════════════════════════════════════════════════════════════
-# Exact patch pins: Node 20 is EOL; 24.22.3 is the 24.x with the 2026-11-11 security fixes (HTTP/2, TLS, mTLS).
+# Exact patch pins: Node 20 is EOL; 24.23.0 matches .nvmrc (CI) and carries the 2026-11-11 security fixes (HTTP/2, TLS, mTLS).
 FROM node:24.23.0-alpine3.24 AS frontend-builder
 
 WORKDIR /build
-COPY frontend/package*.json ./
-RUN npm ci --silent --legacy-peer-deps
+# pnpm at the version in frontend/package.json "packageManager"; this stage is thrown away, so pnpm never reaches the runtime image.
+RUN corepack enable && corepack prepare pnpm@10.34.9 --activate
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/.npmrc ./
+RUN pnpm install --frozen-lockfile
 COPY frontend/ ./
-RUN npm run build
+RUN pnpm run build
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Stage 2: Production Python server
@@ -46,9 +48,15 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     libpq5 \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python deps from the pinned lockfile (gunicorn included), so a rebuild never pulls new library versions
-COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+# Install Python deps from the pinned lockfile (backend/uv.lock, gunicorn included, dev group excluded), so a
+# rebuild never pulls new library versions. They go into the system interpreter (/usr/local), as before, so
+# `python`, `alembic` and `gunicorn` resolve exactly as they did; --inexact keeps the base image's own pip.
+# uv is bind-mounted for this step only and never lands in the image.
+COPY backend/pyproject.toml backend/uv.lock ./
+RUN --mount=from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af,source=/uv,target=/bin/uv \
+    UV_PROJECT_ENVIRONMENT=/usr/local UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
+    uv sync --frozen --no-dev --no-install-project --inexact --no-cache \
+    && rm pyproject.toml uv.lock
 
 # Copy backend code
 COPY backend/ ./backend/

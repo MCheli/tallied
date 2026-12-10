@@ -26,58 +26,57 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
+      # Same uv as the Dockerfile, from PyPI at a pinned version (this repo's Actions policy doesn't
+      # run astral-sh/setup-uv). uv fetches the Python in .python-version (the image's 3.13.x) and
+      # installs the locked backend/uv.lock (dev group included).
+      - name: Install uv
+        run: pipx install uv==0.13.13
 
       - name: Install backend dependencies
-        run: |
-          cd backend
-          pip install -r requirements.txt
+        working-directory: backend
+        run: uv sync --frozen
 
       - name: Lint backend
-        run: |
-          cd backend
-          ruff check app ../scripts
+        working-directory: backend
+        run: uv run --frozen ruff check app ../scripts
 
       - name: Run backend tests
-        run: |
-          cd backend
-          pytest tests/ -v
+        working-directory: backend
+        run: uv run --frozen pytest tests/ -v
 
       - name: Check requirements ledger
-        run: python scripts/ledger_check.py
+        run: backend/.venv/bin/python scripts/ledger_check.py
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
+      # pnpm at frontend/package.json's "packageManager" version, installed the way the Dockerfile's
+      # build stage gets it (this repo's Actions policy doesn't run pnpm/action-setup).
+      - name: Install pnpm
+        run: npm install -g "pnpm@$(node -p "require('./frontend/package.json').packageManager.split('@')[1]")" --no-audit --no-fund
+
       - name: Install frontend dependencies
-        run: |
-          cd frontend
-          npm ci --legacy-peer-deps
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
 
       - name: TypeScript check
-        run: |
-          cd frontend
-          npx vue-tsc -b
+        working-directory: frontend
+        run: pnpm exec vue-tsc -b
       - name: Production bundle smoke test (serves the real build in Chrome)
         working-directory: frontend
         run: |
-          npm run build
+          pnpm run build
           node ../scripts/build_smoke.mjs
 
       - name: Frontend unit tests
-        run: |
-          cd frontend
-          npx vitest run
+        working-directory: frontend
+        run: pnpm exec vitest run
 
       - name: Lint frontend
-        run: |
-          cd frontend
-          npm run lint
+        working-directory: frontend
+        run: pnpm run lint
 
       - name: Email receipt worker tests (sender authentication)
         working-directory: workers/email-receipt
@@ -105,26 +104,26 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.13"
+      # Same uv as the Dockerfile, from PyPI at a pinned version (this repo's Actions policy doesn't
+      # run astral-sh/setup-uv). uv fetches the Python in .python-version (the image's 3.13.x) and
+      # installs the locked backend/uv.lock (dev group included).
+      - name: Install uv
+        run: pipx install uv==0.13.13
 
       - name: Install backend dependencies
-        run: |
-          cd backend
-          pip install -r requirements.txt
+        working-directory: backend
+        run: uv sync --frozen
 
       - name: alembic upgrade head on an empty database
+        working-directory: backend
         run: |
-          cd backend
-          alembic upgrade head
-          alembic current
+          uv run --frozen alembic upgrade head
+          uv run --frozen alembic current
 
       - name: Create a tenant schema and check the platform tables exist
+        working-directory: backend
         run: |
-          cd backend
-          python - <<'PY'
+          uv run --frozen python - <<'PY'
           from sqlalchemy import create_engine, text
           from app.config import settings
           from app.services.tenant_service import PLATFORM_TABLES, create_tenant_schema
@@ -141,9 +140,9 @@ jobs:
           PY
 
       - name: e2e tests against the migrated database
+        working-directory: backend
         run: |
-          cd backend
-          pytest tests/test_e2e -m e2e -q -x --deselect tests/test_e2e/test_import_documents.py
+          uv run --frozen pytest tests/test_e2e -m e2e -q -x --deselect tests/test_e2e/test_import_documents.py
         env:
           E2E_DATABASE_URL: postgresql://tallied:tallied_dev@localhost:5432/tallied
 
