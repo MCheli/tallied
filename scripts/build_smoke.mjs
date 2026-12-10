@@ -13,7 +13,7 @@ import { chromium, devices } from '../frontend/node_modules/playwright/index.mjs
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'frontend')
 const dist = path.join(root, 'dist')
 if (!existsSync(path.join(dist, 'index.html'))) {
-  console.error(`build-smoke: ${dist}/index.html missing; run "npm run build" in frontend first`)
+  console.error(`build-smoke: ${dist}/index.html missing; run "pnpm run build" in frontend first`)
   process.exit(2)
 }
 // A free port each run, so two checkouts (e.g. an agent worktree) can run the gate at once

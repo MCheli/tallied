@@ -22,8 +22,9 @@ FastAPI + SQLAlchemy 2.0 + Alembic on PostgreSQL 16 (schema per tenant), Vue 3 +
 
 ```bash
 # Postgres 16 (Docker: make db-start; or Homebrew: brew services start postgresql@16)
+# Tools: uv (https://docs.astral.sh/uv/) and pnpm (corepack enable); Python 3.13.18 and Node 24.23.0 are pinned in .python-version / .nvmrc
 cp backend/.env.example backend/.env       # set FINANCE_DEV_MODE=true, optionally FINANCE_ANTHROPIC_API_KEY
-make install                               # backend venv + frontend node_modules
+make setup                                 # backend/.venv (uv sync) + node_modules for frontend and workers (pnpm install)
 make seed-test                             # build the Claudius Banks demo tenant
 make dev                                   # http://localhost:5173 (API on :8000)
 ```

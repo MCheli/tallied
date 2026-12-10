@@ -23,8 +23,8 @@ updates:
       actions:
         patterns: ["*"]
 
-  # requirements.txt is the pinned lockfile compiled from requirements.in; app libraries move only here.
-  - package-ecosystem: pip
+  # backend/uv.lock is the pinned lockfile resolved from backend/pyproject.toml; app libraries move only here.
+  - package-ecosystem: uv
     directories:
       - "/backend"
     schedule:
@@ -37,6 +37,7 @@ updates:
         versions: [">=2.1"]
 
   # Frontend build tooling (Vite, Vitest, ESLint) and the Cloudflare workers' Wrangler; one grouped PR a week.
+  # The npm ecosystem reads each directory's pnpm-lock.yaml.
   - package-ecosystem: npm
     directories:
       - "/frontend"

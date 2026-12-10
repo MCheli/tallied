@@ -1027,6 +1027,7 @@ requirements:
       - .github/workflows/ci.yml
     notes:
       - "2026-10-29: created."
+      - "2026-12-10: tooling moved to uv (backend/pyproject.toml + uv.lock, Python 3.13.18) and pnpm 10 (Node 24.23.0); `make setup` installs everything, and `make pre-commit` and CI run the same gates through `uv run` / `pnpm`."
 
   - id: NFR-PROC-002
     title: Screenshot tour as evidence
@@ -1065,6 +1066,7 @@ requirements:
       - scripts/build_smoke.mjs
     notes:
       - "Added 2026-10-29 after the first deploy of the October overhaul shipped a bundle whose entry chunk imported a Rolldown runtime helper from the echarts chunk, which imported InfoTooltip, which imported the entry: production rendered nothing (TypeError: d is not a function) while typecheck, vitest, the tour and CI were all green."
+      - "2026-12-10: the bundle is now built with pnpm (frontend/pnpm-lock.yaml imported from package-lock.json, same resolved versions); the built dist/ was byte-identical to the npm build."
 
   - id: LOOK-NW-002
     title: The house and the 401(k) count in net worth, including data saved before D2
