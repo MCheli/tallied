@@ -33,7 +33,7 @@ RUN pnpm run build
 # ═══════════════════════════════════════════════════════════════════════════════
 # Stage 2: Production Python server
 # ═══════════════════════════════════════════════════════════════════════════════
-FROM python:3.13.18-slim-trixie
+FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
 
 # Labels
 LABEL org.opencontainers.image.title="Tallied"
@@ -50,13 +50,16 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 
 # Install Python deps from the pinned lockfile (backend/uv.lock, gunicorn included, dev group excluded), so a
 # rebuild never pulls new library versions. They go into the system interpreter (/usr/local), as before, so
-# `python`, `alembic` and `gunicorn` resolve exactly as they did; --inexact keeps the base image's own pip.
+# `python`, `alembic` and `gunicorn` resolve exactly as they did; --inexact leaves the base image's own packages alone.
 # uv is bind-mounted for this step only and never lands in the image.
+# Then pip itself is removed: nothing uses it at runtime, and its vendored msgpack, urllib3 and setuptools are what
+# image scanners flag (the newest pip still vendors setuptools 70.3.0).
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN --mount=from=ghcr.io/astral-sh/uv:0.13.13@sha256:b22461f453ec935bce4a4c3f81f6a0b108868936a28d19ba268187a561bb27af,source=/uv,target=/bin/uv \
     UV_PROJECT_ENVIRONMENT=/usr/local UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never \
     uv sync --frozen --no-dev --no-install-project --inexact --no-cache \
-    && rm pyproject.toml uv.lock
+    && rm pyproject.toml uv.lock \
+    && python -m pip uninstall -y pip
 
 # Copy backend code
 COPY backend/ ./backend/
