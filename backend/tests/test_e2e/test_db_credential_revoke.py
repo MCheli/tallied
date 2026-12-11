@@ -73,19 +73,28 @@ def test_issued_role_without_expiry_has_no_valid_until(client, pg_engine, seed_t
 
 
 def test_a_tld_role_without_an_active_credential_is_reported_and_left_alone(client, pg_engine, seed_test_data):
+    """LOGIN leftover -> reported as able to log in; NOLOGIN leftover -> only counted as disabled."""
     res = client.post("/api/v1/db-credentials/", json={"name": "e2e-backed"})
     assert res.status_code == 201, res.text
     backed = res.json()
-    orphan = "tld_e2e_leftover_check"
+    login_orphan = "tld_e2e_leftover_login"
+    nologin_orphan = "tld_e2e_leftover_nologin"
     with pg_engine.begin() as conn:
-        conn.execute(text(f'DROP ROLE IF EXISTS "{orphan}"'))
-        conn.execute(text(f'CREATE ROLE "{orphan}" NOLOGIN'))
+        for role in (login_orphan, nologin_orphan):
+            conn.execute(text(f'DROP ROLE IF EXISTS "{role}"'))
+        conn.execute(text(f'CREATE ROLE "{login_orphan}" LOGIN'))
+        conn.execute(text(f'CREATE ROLE "{nologin_orphan}" NOLOGIN'))
     try:
         leftover = find_leftover_db_roles()
-        assert orphan in leftover
-        assert backed["pg_username"] not in leftover
-        assert _role_exists(pg_engine, orphan)  # read-only: nothing dropped
+        assert login_orphan in leftover.can_login
+        assert login_orphan not in leftover.disabled
+        assert nologin_orphan in leftover.disabled
+        assert nologin_orphan not in leftover.can_login
+        assert backed["pg_username"] not in leftover.can_login + leftover.disabled
+        assert _role_exists(pg_engine, login_orphan)  # read-only: nothing dropped
+        assert _role_exists(pg_engine, nologin_orphan)
     finally:
         with pg_engine.begin() as conn:
-            conn.execute(text(f'DROP ROLE IF EXISTS "{orphan}"'))
+            for role in (login_orphan, nologin_orphan):
+                conn.execute(text(f'DROP ROLE IF EXISTS "{role}"'))
         assert client.delete(f"/api/v1/db-credentials/{backed['id']}").status_code == 200

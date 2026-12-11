@@ -3,6 +3,7 @@ import logging
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import NamedTuple
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -193,37 +194,55 @@ def list_and_expire(db: Session, *, user_id: int, tenant_id: int) -> list[DbCred
     return list(creds)
 
 
-def find_leftover_db_roles() -> list[str]:
-    """Names of tld_* Postgres roles that no active db_credentials row accounts for, sorted.
+class LeftoverDbRoles(NamedTuple):
+    """tld_* roles that no active db_credentials row accounts for, split by whether they can log in."""
 
-    Read-only: such a role may still log in, but nothing here drops or alters it; an admin decides.
-    Returns [] on a database without pg_roles (the SQLite unit tests).
+    can_login: list[str]
+    disabled: list[str]  # NOLOGIN: kept on purpose (e.g. disabled rather than dropped), not a login risk
+
+
+def find_leftover_db_roles() -> LeftoverDbRoles:
+    """tld_* Postgres roles that no active db_credentials row accounts for, sorted, split on rolcanlogin.
+
+    Read-only: nothing here drops or alters a role; an admin decides.
+    Returns empty lists on a database without pg_roles (the SQLite unit tests).
     """
     if engine.dialect.name != "postgresql":
-        return []
+        return LeftoverDbRoles([], [])
     with engine.connect() as conn:
         rows = conn.execute(text(
-            "SELECT r.rolname FROM pg_roles r "
+            "SELECT r.rolname, r.rolcanlogin FROM pg_roles r "
             "WHERE left(r.rolname, 4) = 'tld_' "
             "AND NOT EXISTS (SELECT 1 FROM public.db_credentials c "
             "                WHERE c.pg_username = r.rolname AND c.is_active) "
             "ORDER BY r.rolname"
-        )).scalars().all()
-    return list(rows)
+        )).all()
+    return LeftoverDbRoles(
+        can_login=[name for name, can_login in rows if can_login],
+        disabled=[name for name, can_login in rows if not can_login],
+    )
 
 
-def warn_about_leftover_db_roles() -> list[str]:
-    """Log one warning naming any leftover tld_* roles (see find_leftover_db_roles). Never raises."""
+def warn_about_leftover_db_roles() -> LeftoverDbRoles:
+    """Log one warning naming leftover tld_* roles that can still log in. Never raises.
+
+    Leftover roles set NOLOGIN are only logged at info level: they are kept on purpose and cannot log in.
+    """
     try:
         leftover = find_leftover_db_roles()
     except Exception:
         logger.exception("Could not check for leftover database credential roles")
-        return []
-    if leftover:
+        return LeftoverDbRoles([], [])
+    if leftover.can_login:
         logger.warning(
-            "%d database role(s) named tld_* have no active database credential and may still log in: %s. "
-            "Drop them by hand once checked (DROP ROLE after revoking their grants).",
-            len(leftover), ", ".join(leftover),
+            "%d database role(s) named tld_* have no active database credential and can still log in: %s. "
+            "Set them NOLOGIN or drop them by hand once checked (DROP ROLE after revoking their grants).",
+            len(leftover.can_login), ", ".join(leftover.can_login),
+        )
+    if leftover.disabled:
+        logger.info(
+            "%d database role(s) named tld_* have no active database credential and are disabled (NOLOGIN): %s.",
+            len(leftover.disabled), ", ".join(leftover.disabled),
         )
     return leftover
 

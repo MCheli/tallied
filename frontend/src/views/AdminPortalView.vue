@@ -30,6 +30,14 @@ const tabs = computed(() => {
 const users = ref<PlatformUser[]>([])
 const tenants = ref<PlatformTenant[]>([])
 const stats = ref<PlatformStats | null>(null)
+const leftoverSubtitle = computed(() => {
+  const s = stats.value
+  if (!s) return ''
+  const main = s.leftover_db_roles.length
+    ? s.leftover_db_roles.join(', ')
+    : 'None that can log in'
+  return s.disabled_leftover_db_roles ? `${main} · ${s.disabled_leftover_db_roles} disabled (NOLOGIN)` : main
+})
 const loading = ref(false)
 const error = ref('')
 
@@ -282,8 +290,8 @@ function switchTab(tab: Tab) {
         <MetricCard
           label="Leftover DB Roles"
           :value="number(stats.leftover_db_roles.length, 0)"
-          :subtitle="stats.leftover_db_roles.length ? stats.leftover_db_roles.join(', ') : 'None: every tld_* role has an active credential'"
-          info="Postgres login roles named tld_* that no active database credential accounts for, so they may still log in. Checked read-only against pg_roles; Tallied never drops them on its own. Drop them by hand once checked."
+          :subtitle="leftoverSubtitle"
+          info="Postgres roles named tld_* that no active database credential accounts for and that can still log in. Roles set NOLOGIN are only counted, since they cannot log in. Checked read-only against pg_roles; Tallied never drops or alters them on its own. Set them NOLOGIN or drop them by hand once checked."
         />
       </div>
       <div v-else-if="!loading" class="text-sm text-gray-400 dark:text-gray-500 py-8 text-center">No stats available.</div>
