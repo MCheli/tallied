@@ -737,7 +737,13 @@ export interface ForwardingEmail {
   id: number
   email: string
   is_active: boolean
+  /** pending until an email from this address arrives with its one-time code in the subject */
+  status: 'pending' | 'verified'
+  verified_at: string | null
+  verification_expires_at: string | null
   created_at: string | null
+  /** Only on the register / new-code responses: the plain code is never returned again. */
+  verification_code?: string
 }
 
 export interface EmailReceiptItem {

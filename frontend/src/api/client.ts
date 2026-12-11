@@ -279,6 +279,8 @@ export const api = {
     forwardingAddresses: () => fetchJson<ForwardingEmail[]>('/email-forwarding'),
     addForwardingAddress: (email: string) =>
       fetchJson<ForwardingEmail>('/email-forwarding', { method: 'POST', body: JSON.stringify({ email }) }),
+    newVerificationCode: (id: number) =>
+      fetchJson<ForwardingEmail>(`/email-forwarding/${id}/code`, { method: 'POST' }),
     removeForwardingAddress: (id: number) =>
       fetchJson<{ status: string }>(`/email-forwarding/${id}`, { method: 'DELETE' }),
     receipts: (limit = 20) => fetchJson<EmailReceiptItem[]>(`/email-import/receipts?limit=${limit}`),

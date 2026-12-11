@@ -155,6 +155,8 @@ requirements:
       - "A receipt forwarded from a registered address creates one transaction with merchant, amount, date and category, and a receipt row with status parsed; a failed parse is a receipt row with status failed and the error."
       - "The tenant is resolved from the SMTP envelope sender against the owner's registered addresses, never from a From: line inside the body; the webhook secret is compared in constant time."
       - "Registering an address another tenant already registered fails without revealing that fact."
+      - "A registered address routes nothing until it is verified: registering (or 'Get a new code') issues a random one-time code, valid 7 days, of which only an HMAC is stored; an inbound email whose envelope sender is that address and whose subject carries the live code sets verified_at and clears the code. A wrong or expired code, or the code sent from any other address, verifies nothing; an unverified claim never blocks the real owner from registering (unit tests). Settings → Email Receipts shows each address as Pending or Verified, the code when issued with how to use it, and a way to get a new one (Vitest)."
+      - "Rows registered before verification existed are carried over as verified by migration 0009fwdverify (CARRY_OVER_AS_VERIFIED); the upgrade and downgrade are tested on Postgres (e2e)."
       - "The email worker imports nothing unless Cloudflare's receiving server recorded SPF pass for the envelope sender or DKIM pass for its domain; results headers below Cloudflare's own Received: line (sender-controlled) or from another authserv-id are ignored, and a message without them is rejected at SMTP time (node --test in workers/email-receipt, run in CI)."
     status: done
     evidence:
@@ -166,7 +168,20 @@ requirements:
       - workers/email-receipt/test/auth.test.ts#SPF pass for the envelope sender is accepted
       - workers/email-receipt/test/auth.test.ts#no pass at all is refused
       - workers/email-receipt/src/auth.ts
+      - backend/tests/test_api/test_email_forwarding.py::test_registering_returns_a_one_time_code_and_stores_only_its_hash
+      - backend/tests/test_api/test_email_forwarding.py::test_unverified_address_does_not_route_receipts
+      - backend/tests/test_api/test_email_forwarding.py::test_email_from_the_address_with_its_code_verifies_it
+      - backend/tests/test_api/test_email_forwarding.py::test_wrong_code_does_not_verify
+      - backend/tests/test_api/test_email_forwarding.py::test_expired_code_does_not_verify
+      - backend/tests/test_api/test_email_forwarding.py::test_another_sender_cannot_verify_someone_elses_address
+      - backend/tests/test_api/test_email_forwarding.py::test_carried_over_verified_rows_still_route
+      - backend/tests/test_api/test_email_forwarding.py::test_new_code_replaces_the_old_one_and_verified_rows_get_none
+      - backend/tests/test_api/test_email_forwarding.py::test_pending_rows_do_not_block_and_verified_rows_do
+      - backend/tests/test_e2e/test_migrations.py::test_0009_carries_existing_forwarding_addresses_over_as_verified_and_downgrades
+      - frontend/tests/email-forwarding.spec.ts#shows each address with its status, and the one-time code right after registering
+      - frontend/tests/email-forwarding.spec.ts#after a reload a pending address offers a new code instead of the hidden one
     notes:
+      - "2026-12-11 (#233): addresses were first-come with no proof of ownership, so receipts routed to whoever registered an address first. The backend has no outbound mail, so ownership is proven inbound: a one-time code in the subject of an email sent from the address. Existing rows were carried over as verified; to require re-verification instead, see CARRY_OVER_AS_VERIFIED in alembic/versions/0009fwdverify_forwarding_address_verification.py."
       - "2026-12-04 (#194): the envelope sender was trusted as-is, and Email Routing only rejects mail failing the claimed domain's DMARC policy (many mailbox domains publish p=none), so a forged sender could be imported into that household. The worker now requires SPF or DKIM pass for that sender (src/auth.ts)."
       - "2026-10-29: DEC-4 'fix auth only'; SEC-2 and SEC-7."
       - "2026-10-29: attribution now from the envelope sender only; secret compared in constant time. Parse and duplicate-message behaviour pending."
@@ -901,6 +916,34 @@ requirements:
       - "2026-12-11: roles issued before #7 carry no VALID UNTIL, and the revoke bug fixed in #61 could leave a role without an active credential. Tallied now reports such leftover tld_* roles (startup warning, Admin Stats card) and leaves dropping them to an admin. The Admin Portal is outside make tour, so the card has no tour screenshot."
       - "2026-11-21: baseline security headers added in app/main.py (weekly sweep)."
       - "2026-11-01: follow-ups from the October security sweep. Webhook and DB-credential writes moved into services. The CREATE ROLE ... CONNECTION LIMIT ... VALID UNTIL statement was checked on local PostgreSQL 16 in a rolled-back transaction. The weekly-recap worker compares TRIGGER_TOKEN in constant time and takes it as a Bearer header (it still accepts ?token=); that needs a wrangler deploy. Not done: receipt forwarding-address verification and SPF/DKIM checks, a shared rate-limit store across workers."
+  - id: NFR-SEC-006
+    title: Viewers are read-only, uploads capped, DB credentials revoked for real, SimpleFIN pinned, tenant switch and limit checked, strict CSP
+    job: platform
+    area: security
+    priority: p1
+    done_means:
+      - "A viewer's cookie session is refused (403) on every tenant write route except the explicitly viewer-allowed read-only posts, and a viewer's API key is capped at read (unit tests sweep every route)."
+      - "Import uploads stop reading at the first chunk past the 20 MB cap and answer 413 without starting an import session (unit tests)."
+      - "Revoking a DB credential revokes the schema grants and drops the role; the credential becomes inactive only after a real drop, and a failed drop keeps it active and says so (unit tests)."
+      - "The SimpleFIN session connects only to the address that was checked, and a host resolving to a private address is refused (unit tests)."
+      - "Selecting a tenant is refused for users who are not active; tenant creation stops at the per-user limit, where viewer memberships do not count (unit tests)."
+      - "Every response carries the strict Content-Security-Policy; the Scalar reference page alone gets its own policy for the pinned CDN bundle (unit tests)."
+    status: done
+    evidence:
+      - backend/tests/test_api/test_hardening_dec.py::test_every_write_route_is_either_guarded_or_explicitly_viewer_allowed
+      - backend/tests/test_api/test_hardening_dec.py::test_viewer_cookie_session_is_refused_on_every_tenant_write_route
+      - backend/tests/test_api/test_hardening_dec.py::test_viewer_api_key_is_capped_at_read
+      - backend/tests/test_api/test_hardening_dec.py::test_import_upload_over_the_cap_is_413_and_starts_no_session
+      - backend/tests/test_api/test_hardening_dec.py::test_revoke_revokes_the_schema_grants_then_drops_the_role
+      - backend/tests/test_api/test_hardening_dec.py::test_failed_drop_keeps_the_credential_active_and_reports_it
+      - backend/tests/test_api/test_hardening_dec.py::test_simplefin_session_is_pinned_to_the_checked_address
+      - backend/tests/test_api/test_hardening_dec.py::test_simplefin_refuses_a_host_resolving_to_a_private_address
+      - backend/tests/test_api/test_hardening_dec.py::test_select_tenant_refuses_users_who_are_not_active
+      - backend/tests/test_api/test_hardening_dec.py::test_tenant_creation_stops_at_the_per_user_limit
+      - backend/tests/test_api/test_hardening_dec.py::test_every_response_carries_the_strict_csp
+      - backend/tests/test_api/test_hardening_dec.py::test_scalar_page_gets_its_own_policy_for_the_pinned_cdn_bundle
+    notes:
+      - "2026-12-11 (#233, PRs #61 and #62): recorded here after the fact; the PRs landed without a ledger entry. #62 allowed Cloudflare's injected analytics beacon in the CSP and let the Scalar page use eval. Forwarding-address verification, the last part of #233, is under FEED-003."
   - id: NFR-MIG-001
     title: Migrations build an empty database
     job: platform

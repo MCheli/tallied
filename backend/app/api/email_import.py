@@ -19,10 +19,12 @@ from app.database import SessionLocal
 from app.dependencies import TenantContext, get_tenant_context, get_tenant_db
 from app.models.email_receipt import EmailReceipt
 from app.models.tenant import Tenant
+from app.services.email_forwarding_service import verify_from_inbound
 from app.services.email_receipt_service import (
     create_transaction_from_receipt,
     parse_receipt_with_ai,
     resolve_forwarding_email,
+    store_receipt,
 )
 from app.services.tenant_service import tenant_session
 
@@ -87,17 +89,22 @@ def receive_email(body: InboundEmail, request: Request, background: BackgroundTa
     The tenant is resolved from `forwarded_by`, which the worker sets from the
     SMTP envelope sender only (never from a From: line inside the body), so a
     receipt lands in a tenant only if it was sent from an address that tenant
-    registered on Settings → Email Receipts. Parsing happens after the response.
+    registered on Settings → Email Receipts and then verified. Parsing happens after the response.
+
+    Verification: an email from a pending address whose subject carries that address's live one-time
+    code verifies it (and is not imported as a receipt). Unverified addresses route nothing.
     """
     if not _secret_ok(request.headers.get("X-Email-Webhook-Secret", "")):
         raise HTTPException(status_code=401, detail="Invalid webhook secret")
 
     db = SessionLocal()
     try:
+        if verify_from_inbound(db, body.forwarded_by, body.subject) is not None:
+            return {"status": "verified"}
         fwd = resolve_forwarding_email(body.forwarded_by, db)
         if not fwd:
             logger.warning("Receipt from unregistered address rejected: %s", body.forwarded_by)
-            raise HTTPException(status_code=422, detail="Forwarding email not registered")
+            raise HTTPException(status_code=422, detail="Forwarding email not registered or not verified")
         tenant = db.get(Tenant, fwd.tenant_id)
         if not tenant or not tenant.is_active:
             raise HTTPException(status_code=422, detail="Tenant not found or inactive")
@@ -111,16 +118,8 @@ def receive_email(body: InboundEmail, request: Request, background: BackgroundTa
         raise HTTPException(status_code=400, detail="Invalid tenant schema")
 
     with session_cm as tenant_db:
-        receipt = EmailReceipt(
-            from_email=body.from_email,
-            forwarded_by=body.forwarded_by,
-            subject=body.subject,
-            body_text=body.text,
-            body_html=body.html,
-            status="received",
-        )
-        tenant_db.add(receipt)
-        tenant_db.commit()
+        receipt = store_receipt(tenant_db, from_email=body.from_email, forwarded_by=body.forwarded_by,
+                                subject=body.subject, text=body.text, html=body.html)
         receipt_id = receipt.id
 
     background.add_task(process_receipt, schema, receipt_id)
