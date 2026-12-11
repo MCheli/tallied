@@ -10,6 +10,7 @@ from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
 from app.dependencies import TenantContext, get_tenant_context, get_tenant_db, viewer_allowed
+from app.services import table_rows
 
 router = APIRouter(prefix="/admin", tags=["schema"])
 
@@ -84,7 +85,7 @@ def get_schema(
                 })
 
         # Get row count (search_path is already set to tenant schema)
-        count = db.execute(text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar()
+        count = table_rows.count_rows(db, table_name)
 
         tables.append({
             "name": table_name,
@@ -126,17 +127,13 @@ def preview_table(
         raise HTTPException(status_code=404, detail=f"Table '{table_name}' not found")
 
     # Get total count (search_path is already set)
-    total = db.execute(text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar()
+    total = table_rows.count_rows(db, table_name)
 
     # Get column names
     columns = [col["name"] for col in inspector.get_columns(table_name, schema=ctx.tenant_schema)]
 
     # Get rows
-    result = db.execute(
-        text(f'SELECT * FROM "{table_name}" LIMIT :limit OFFSET :offset'),
-        {"limit": limit, "offset": offset},
-    )
-    rows = [dict(zip(columns, row)) for row in result]
+    rows = [dict(zip(columns, row)) for row in table_rows.page_rows(db, table_name, columns, limit, offset)]
 
     return {
         "table": table_name,
@@ -165,24 +162,15 @@ def create_row(
     if table_name not in valid_tables:
         raise HTTPException(status_code=404, detail=f"Table '{table_name}' not found")
 
-    valid_columns = {col["name"] for col in inspector.get_columns(table_name, schema=ctx.tenant_schema)}
-    filtered = {k: v for k, v in body.data.items() if k in valid_columns and v is not None and v != ""}
+    columns = [col["name"] for col in inspector.get_columns(table_name, schema=ctx.tenant_schema)]
+    filtered = {k: v for k, v in body.data.items() if k in columns and v is not None and v != ""}
 
     if not filtered:
         raise HTTPException(status_code=400, detail="No valid columns provided")
 
-    cols = ", ".join(f'"{c}"' for c in filtered)
-    params = ", ".join(f":{c}" for c in filtered)
-    sql = f'INSERT INTO "{table_name}" ({cols}) VALUES ({params}) RETURNING *'
-
     try:
-        result = db.execute(text(sql), filtered)
-        row = result.fetchone()
-        db.commit()
-        columns = list(result.keys())
-        return {"row": dict(zip(columns, row)) if row else {}}
+        return {"row": table_rows.insert_row(db, table_name, columns, filtered)}
     except Exception as e:
-        db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -203,31 +191,21 @@ def update_row(
     pk = inspector.get_pk_constraint(table_name, schema=ctx.tenant_schema)
     pk_col = pk["constrained_columns"][0] if pk and pk.get("constrained_columns") else "id"
 
-    valid_columns = {col["name"] for col in inspector.get_columns(table_name, schema=ctx.tenant_schema)}
+    columns = [col["name"] for col in inspector.get_columns(table_name, schema=ctx.tenant_schema)]
     # Allow empty strings and nulls for clearing fields, but filter out pk/auto columns
     auto_cols = {pk_col, "created_at", "updated_at"}
-    filtered = {k: (None if v == "" else v) for k, v in body.data.items() if k in valid_columns and k not in auto_cols}
+    filtered = {k: (None if v == "" else v) for k, v in body.data.items() if k in columns and k not in auto_cols}
 
     if not filtered:
         raise HTTPException(status_code=400, detail="No valid columns to update")
 
-    set_clause = ", ".join(f'"{c}" = :{c}' for c in filtered)
-    sql = f'UPDATE "{table_name}" SET {set_clause} WHERE "{pk_col}" = :_pk_val RETURNING *'
-    params = {**filtered, "_pk_val": row_id}
-
     try:
-        result = db.execute(text(sql), params)
-        row = result.fetchone()
-        if not row:
-            raise HTTPException(status_code=404, detail="Row not found")
-        db.commit()
-        columns = list(result.keys())
-        return {"row": dict(zip(columns, row))}
-    except HTTPException:
-        raise
+        row = table_rows.update_row(db, table_name, columns, pk_col, row_id, filtered)
     except Exception as e:
-        db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Row not found")
+    return {"row": row}
 
 
 @router.delete("/tables/{table_name}/rows/{row_id}")
@@ -246,18 +224,13 @@ def delete_row(
     pk = inspector.get_pk_constraint(table_name, schema=ctx.tenant_schema)
     pk_col = pk["constrained_columns"][0] if pk and pk.get("constrained_columns") else "id"
 
-    sql = f'DELETE FROM "{table_name}" WHERE "{pk_col}" = :pk_val'
     try:
-        result = db.execute(text(sql), {"pk_val": row_id})
-        if result.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Row not found")
-        db.commit()
-        return {"deleted": True}
-    except HTTPException:
-        raise
+        deleted = table_rows.delete_row(db, table_name, pk_col, row_id)
     except Exception as e:
-        db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Row not found")
+    return {"deleted": True}
 
 
 class SQLQuery(BaseModel):

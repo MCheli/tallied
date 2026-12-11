@@ -21,6 +21,8 @@ from urllib.parse import urlparse
 
 from sqlalchemy import create_engine, text
 
+from app.sql_identifiers import identifier_sql  # run with PYTHONPATH=backend (see the Makefile)
+
 
 def get_database_url() -> str:
     """Resolve the database URL from environment / config."""
@@ -69,7 +71,7 @@ def main():
         # ------------------------------------------------------------------
         # 2. Grant CONNECT on the database
         # ------------------------------------------------------------------
-        conn.execute(text(f'GRANT CONNECT ON DATABASE "{database}" TO tallied_app'))
+        conn.execute(identifier_sql("GRANT CONNECT ON DATABASE {database} TO tallied_app", database=database))
 
         # ------------------------------------------------------------------
         # 3. Public schema — USAGE + CREATE (needed for platform tables)
@@ -95,18 +97,18 @@ def main():
             "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tableowner != 'tallied_app'"
         )).fetchall()
         for (table,) in public_tables:
-            conn.execute(text(f'ALTER TABLE public."{table}" OWNER TO tallied_app'))
+            conn.execute(identifier_sql("ALTER TABLE public.{table} OWNER TO tallied_app", table=table))
         public_sequences = conn.execute(text(
             "SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' AND sequenceowner != 'tallied_app'"
         )).fetchall()
         for (seq,) in public_sequences:
-            conn.execute(text(f'ALTER SEQUENCE public."{seq}" OWNER TO tallied_app'))
+            conn.execute(identifier_sql("ALTER SEQUENCE public.{seq} OWNER TO tallied_app", seq=seq))
 
         # ------------------------------------------------------------------
         # 4. Allow CREATE SCHEMA (tenant provisioning) and CREATEROLE
         #    (needed by db_credentials service to create per-user PG roles)
         # ------------------------------------------------------------------
-        conn.execute(text(f'GRANT CREATE ON DATABASE "{database}" TO tallied_app'))
+        conn.execute(identifier_sql("GRANT CREATE ON DATABASE {database} TO tallied_app", database=database))
         conn.execute(text("ALTER ROLE tallied_app CREATEROLE"))
 
         # ------------------------------------------------------------------
@@ -126,24 +128,17 @@ def main():
 
         for (schema_name,) in tenant_schemas:
             print(f"  Granting access on schema '{schema_name}'...")
-            conn.execute(text(f'GRANT USAGE, CREATE ON SCHEMA "{schema_name}" TO tallied_app'))
-            conn.execute(text(
-                f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{schema_name}" TO tallied_app'
-            ))
-            conn.execute(text(
-                f'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "{schema_name}" TO tallied_app'
-            ))
-            conn.execute(text(
-                f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{schema_name}" '
-                f'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO tallied_app'
-            ))
-            conn.execute(text(
-                f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{schema_name}" '
-                f'GRANT USAGE, SELECT ON SEQUENCES TO tallied_app'
-            ))
-            # Transfer ownership of schema AND all objects inside it so
-            # tallied_app can GRANT to db-credential roles
-            conn.execute(text(f'ALTER SCHEMA "{schema_name}" OWNER TO tallied_app'))
+            for template in (
+                "GRANT USAGE, CREATE ON SCHEMA {schema} TO tallied_app",
+                "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO tallied_app",
+                "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {schema} TO tallied_app",
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO tallied_app",
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT USAGE, SELECT ON SEQUENCES TO tallied_app",
+                # Transfer ownership of schema AND all objects inside it so
+                # tallied_app can GRANT to db-credential roles
+                "ALTER SCHEMA {schema} OWNER TO tallied_app",
+            ):
+                conn.execute(identifier_sql(template, schema=schema_name))
             # Reassign all objects (tables, sequences, etc.) owned by the
             # superuser in this schema to tallied_app
             tables = conn.execute(text(
@@ -151,13 +146,15 @@ def main():
                 "WHERE schemaname = :schema AND tableowner != 'tallied_app'"
             ), {"schema": schema_name}).fetchall()
             for (table,) in tables:
-                conn.execute(text(f'ALTER TABLE "{schema_name}"."{table}" OWNER TO tallied_app'))
+                conn.execute(identifier_sql("ALTER TABLE {schema}.{table} OWNER TO tallied_app",
+                                            schema=schema_name, table=table))
             sequences = conn.execute(text(
                 "SELECT sequencename FROM pg_sequences "
                 "WHERE schemaname = :schema AND sequenceowner != 'tallied_app'"
             ), {"schema": schema_name}).fetchall()
             for (seq,) in sequences:
-                conn.execute(text(f'ALTER SEQUENCE "{schema_name}"."{seq}" OWNER TO tallied_app'))
+                conn.execute(identifier_sql("ALTER SEQUENCE {schema}.{seq} OWNER TO tallied_app",
+                                            schema=schema_name, seq=seq))
 
         # ------------------------------------------------------------------
         # 7. Lock down public schema from the PUBLIC pseudo-role

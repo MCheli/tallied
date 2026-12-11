@@ -37,6 +37,8 @@ def upgrade() -> None:
         ), {"s": schema}).fetchall()}
         if not {"accounts", "balance_snapshots", "property_valuations", "retirement_accounts"} <= tables:
             continue
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'SET search_path TO "{schema}", public'))
         session = Session(bind=conn)
         counts = backfill_asset_balances(session)

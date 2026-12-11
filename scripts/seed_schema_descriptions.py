@@ -12,9 +12,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "backend"))
 
-from sqlalchemy import text
-
 from app.database import engine
+from app.sql_identifiers import identifier_sql
 
 DESCRIPTIONS = {
     # ── Financial ──
@@ -185,23 +184,23 @@ def seed_descriptions(schema_name: str = "public"):
     count = 0
     skip_tables = PLATFORM_TABLES if schema_name != "public" else set()
     with engine.connect() as conn:
-        conn.execute(text(f'SET search_path TO "{schema_name}"'))
+        conn.execute(identifier_sql("SET search_path TO {schema}", schema=schema_name))
         for table_name, fields in DESCRIPTIONS.items():
             if table_name in skip_tables:
                 continue
             for field_name, description in fields.items():
-                # Escape single quotes in descriptions
-                safe_desc = description.replace("'", "''")
-
+                # The description is a bound value (psycopg2 quotes it client-side; COMMENT takes no server-side
+                # parameters); table and column names go through identifier_sql.
                 if field_name == "_table":
-                    conn.execute(text(
-                        f"COMMENT ON TABLE \"{table_name}\" IS '{safe_desc}'"
-                    ))
+                    conn.execute(identifier_sql("COMMENT ON TABLE {table} IS :description", table=table_name),
+                                 {"description": description})
                 else:
                     try:
-                        conn.execute(text(
-                            f"COMMENT ON COLUMN \"{table_name}\".\"{field_name}\" IS '{safe_desc}'"
-                        ))
+                        conn.execute(
+                            identifier_sql("COMMENT ON COLUMN {table}.{column} IS :description",
+                                           table=table_name, column=field_name),
+                            {"description": description},
+                        )
                     except Exception as e:
                         print(f"  Warning: Could not comment {table_name}.{field_name}: {e}")
                         conn.rollback()

@@ -74,6 +74,8 @@ def _tenant_schemas(conn) -> list[str]:
 def upgrade() -> None:
     conn = op.get_bind()
     for schema in _tenant_schemas(conn):
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'SET search_path TO "{schema}"'))
         conn.execute(sa.text("""
             CREATE TABLE IF NOT EXISTS household_profile (
@@ -120,6 +122,8 @@ def downgrade() -> None:
     conn = op.get_bind()
     keys = [k for k, *_ in NEW_ASSUMPTIONS]
     for schema in _tenant_schemas(conn):
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'SET search_path TO "{schema}"'))
         conn.execute(sa.text("DROP TABLE IF EXISTS plan_events"))
         conn.execute(sa.text("DROP TABLE IF EXISTS household_profile"))

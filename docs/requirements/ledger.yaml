@@ -944,6 +944,31 @@ requirements:
       - backend/tests/test_api/test_hardening_dec.py::test_scalar_page_gets_its_own_policy_for_the_pinned_cdn_bundle
     notes:
       - "2026-12-11 (#233, PRs #61 and #62): recorded here after the fact; the PRs landed without a ledger entry. #62 allowed Cloudflare's injected analytics beacon in the CSP and let the Scalar page use eval. Forwarding-address verification, the last part of #233, is under FEED-003."
+  - id: NFR-SEC-007
+    title: SQL text never carries a request value; names go through one checked helper
+    job: platform
+    area: security
+    priority: p1
+    done_means:
+      - "Values reach SQL only as bound parameters, including the sync NOTIFY payload (pg_notify) and COMMENT ON descriptions (e2e and seed)."
+      - "Schema, role, database and catalog table names that Postgres cannot bind are written by app/sql_identifiers.identifier_sql, which quotes plain identifiers and refuses anything else (unit tests)."
+      - "The Database page's row browse, insert, update and delete build their SQL with SQLAlchemy table()/column() constructs in app/services/table_rows.py; SQL-looking values are stored verbatim and a SQL-looking key matches nothing (e2e tests)."
+      - "Semgrep's full scan reports no avoid-sqlalchemy-text or sqlalchemy-execute-raw-query ERROR: the helper and the identifier-only statements in already-applied migrations carry a nosemgrep comment with the reason."
+    status: done
+    evidence:
+      - backend/tests/test_sql_identifiers.py::test_anything_else_is_refused
+      - backend/tests/test_sql_identifiers.py::test_identifier_sql_quotes_names_formats_ints_and_keeps_binds
+      - backend/tests/test_sql_identifiers.py::test_identifier_sql_refuses_injection_in_any_part
+      - backend/tests/test_sql_identifiers.py::test_search_path_sql
+      - backend/tests/test_e2e/test_table_rows_sql.py::test_insert_update_delete_row_binds_values
+      - backend/tests/test_e2e/test_table_rows_sql.py::test_row_where_clause_is_bound
+      - backend/tests/test_e2e/test_table_rows_sql.py::test_unknown_table_names_are_refused
+      - backend/tests/test_e2e/test_table_rows_sql.py::test_notify_sync_request_sends_payload_as_bound_value
+      - backend/tests/test_e2e/test_table_rows_sql.py::test_search_path_helper_on_postgres
+      - backend/app/sql_identifiers.py
+      - backend/app/services/table_rows.py
+    notes:
+      - "2026-12-11: triage of the first full Semgrep scan (88 ERROR findings). None put a request value into SQL text; the NOTIFY payload was escaped by hand and is now bound. No visible change, so no tour screenshot."
   - id: NFR-MIG-001
     title: Migrations build an empty database
     job: platform

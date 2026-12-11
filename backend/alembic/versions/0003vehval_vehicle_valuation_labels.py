@@ -28,6 +28,8 @@ def upgrade() -> None:
     )).fetchall()]
     for schema in schemas:
         for col in COLUMNS:
+            # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
             conn.execute(sa.text(f'ALTER TABLE "{schema}".vehicles ADD COLUMN IF NOT EXISTS {col} VARCHAR'))
     conn.execute(sa.text("SET search_path TO public"))
 
@@ -39,5 +41,7 @@ def downgrade() -> None:
     )).fetchall()]
     for schema in schemas:
         for col in COLUMNS:
+            # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+            # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
             conn.execute(sa.text(f'ALTER TABLE "{schema}".vehicles DROP COLUMN IF EXISTS {col}'))
     conn.execute(sa.text("SET search_path TO public"))

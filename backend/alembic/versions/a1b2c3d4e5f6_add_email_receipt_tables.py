@@ -43,6 +43,8 @@ def upgrade() -> None:
     schemas = [row[0] for row in result]
 
     for schema in schemas:
+        # Identifiers only: the schema name comes from tenants.schema_name, other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f"""
             CREATE TABLE IF NOT EXISTS "{schema}".email_receipts (
                 id SERIAL PRIMARY KEY,

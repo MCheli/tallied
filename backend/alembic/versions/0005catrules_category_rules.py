@@ -36,6 +36,8 @@ def upgrade() -> None:
         ), {"s": schema}).first()
         if not has_txn:
             continue
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'''
             CREATE TABLE IF NOT EXISTS "{schema}".category_rules (
                 id SERIAL PRIMARY KEY,
@@ -50,7 +52,11 @@ def upgrade() -> None:
                 priority INTEGER NOT NULL DEFAULT 0,
                 created_at TIMESTAMP DEFAULT now()
             )'''))
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'ALTER TABLE "{schema}".transactions ADD COLUMN IF NOT EXISTS category_source VARCHAR'))
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'CREATE INDEX IF NOT EXISTS ix_transactions_account_id ON "{schema}".transactions (account_id)'))
     conn.execute(sa.text("SET search_path TO public"))
 
@@ -58,7 +64,13 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     for schema in _schemas(conn):
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'DROP INDEX IF EXISTS "{schema}".ix_transactions_account_id'))
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'ALTER TABLE "{schema}".transactions DROP COLUMN IF EXISTS category_source'))
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'DROP TABLE IF EXISTS "{schema}".category_rules'))
     conn.execute(sa.text("SET search_path TO public"))

@@ -469,14 +469,15 @@ async def claim_orphan_jobs() -> int:
 def notify_sync_request(schema: str, provider: str) -> None:
     """Wake the scheduler process for (schema, provider). Fire-and-forget."""
     with engine.connect() as conn:
-        safe_schema = schema.replace("'", "''")
-        safe_provider = provider.replace("'", "''")
-        conn.execute(text(f"NOTIFY {NOTIFY_CHANNEL}, '{safe_schema}|{safe_provider}'"))
+        # pg_notify() takes the channel and payload as bound values (NOTIFY itself cannot).
+        conn.execute(text("SELECT pg_notify(:channel, :payload)"),
+                     {"channel": NOTIFY_CHANNEL, "payload": f"{schema}|{provider}"})
         conn.commit()
 
 
 async def notify_listener_loop():
     """Wake on Postgres NOTIFY and run the pending manual job for (schema, provider)."""
+    from psycopg2 import sql as pg_sql
     from psycopg2.extensions import ISOLATION_LEVEL_AUTOCOMMIT
 
     raw = engine.raw_connection()
@@ -485,7 +486,9 @@ async def notify_listener_loop():
         raw.detach()
         pg_conn.set_isolation_level(ISOLATION_LEVEL_AUTOCOMMIT)
         cur = pg_conn.cursor()
-        cur.execute(f"LISTEN {NOTIFY_CHANNEL}")
+        # Constant channel name, quoted by psycopg2.sql.Identifier (LISTEN takes no bound parameters).
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+        cur.execute(pg_sql.SQL("LISTEN {}").format(pg_sql.Identifier(NOTIFY_CHANNEL)))
         cur.close()
         logger.info("Sync NOTIFY listener attached on channel '%s'", NOTIFY_CHANNEL)
 
