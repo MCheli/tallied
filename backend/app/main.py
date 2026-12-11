@@ -150,12 +150,23 @@ if not settings.dev_mode:
     app.add_middleware(HSTSMiddleware)
 
 
+def load_csp(path: Path) -> str:
+    """The policy file as one header value: one directive per line, '#' comments skipped."""
+    lines = [ln.strip() for ln in path.read_text().splitlines()]
+    return "; ".join(ln for ln in lines if ln and not ln.startswith("#"))
+
+
+CONTENT_SECURITY_POLICY = load_csp(Path(__file__).parent / "content_security_policy.txt")
+
+
 # Baseline browser hardening. SAMEORIGIN, not DENY: the frontend embeds the Scalar reference in an iframe.
 # Every deployment (the real app and the demo) stays out of search indexes; robots.txt still allows
 # crawling so a search engine can see the noindex and drop anything it already has.
+# The CSP is setdefault: the Scalar page sets its own, which allows its pinned CDN script.
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         response = await call_next(request)
+        response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
@@ -306,10 +317,26 @@ def health():
 
 from fastapi.responses import HTMLResponse
 
+# The Scalar reference page alone loads its pinned, SRI-checked bundle from jsdelivr, and Scalar injects its own
+# styles and fonts. Its "try it" client only calls this origin.
+SCALAR_CSP = "; ".join([
+    "default-src 'self'",
+    "script-src 'self' https://cdn.jsdelivr.net",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self' data: https://fonts.scalar.com",
+    "connect-src 'self'",
+    "frame-ancestors 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+])
+
 
 @v1.get("/scalar", response_class=HTMLResponse, include_in_schema=False)
-def scalar_docs(dark: str = "0"):
+def scalar_docs(response: StarletteResponse, dark: str = "0"):
     """Scalar API reference — embedded in the frontend via iframe."""
+    response.headers["Content-Security-Policy"] = SCALAR_CSP
     is_dark = dark == "1"
     bg = "#030712" if is_dark else "#ffffff"
     return f"""<!DOCTYPE html>

@@ -156,16 +156,21 @@ def _login_response(user: User, tenant: Tenant, tenants: list[Tenant], response:
 
 
 def get_current_user(request: Request, db: Session = Depends(get_db)) -> User | None:
-    """Extract current user from JWT cookie. Returns None if not authenticated."""
+    """Extract current user from JWT cookie. Returns None if not authenticated, or if the account has been
+    disabled or suspended since the token was issued. Pending sign-ups still resolve (the pending page
+    calls /auth/me); routes that act on a tenant must also require status "active"."""
     token = request.cookies.get("tallied_token")
     if not token:
         return None
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM])
         user_id = int(payload.get("sub", 0))
-        return db.get(User, user_id)
     except (JWTError, ValueError):
         return None
+    user = db.get(User, user_id)
+    if not user or not user.is_active or getattr(user, "status", "active") not in ("active", "pending_approval"):
+        return None
+    return user
 
 
 # ── Google SSO endpoints ───────────────────────────────────────────────────────
@@ -382,6 +387,8 @@ def select_tenant(body: SelectTenantRequest, request: Request, response: Respons
     user = get_current_user(request, db)
     if not user:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    if getattr(user, "status", "active") != "active":  # a pending sign-up has no tenant session yet
+        raise HTTPException(status_code=403, detail="Account is not active")
 
     # Verify membership
     membership = db.execute(

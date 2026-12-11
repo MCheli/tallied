@@ -7,7 +7,7 @@ from sqlalchemy import func as sa_func
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.dependencies import get_tenant_db, require_permission
+from app.dependencies import get_tenant_db, require_permission, viewer_allowed
 from app.engine.forecast import generate_forecast
 from app.engine.projection import ProjectionAssumptions, run_projection
 from app.models.account import Account
@@ -354,6 +354,7 @@ def plan_outlook(
 
 
 @router.post("/{plan_id}/what-if")
+@viewer_allowed  # computes an outlook; writes nothing
 def plan_what_if(plan_id: int, payload: WhatIfRequest, db: Session = Depends(get_tenant_db)):
     """The outlook with levers changed. Writes nothing; save with PUT /plans/{id}."""
     return _outlook_or_422(
@@ -364,6 +365,7 @@ def plan_what_if(plan_id: int, payload: WhatIfRequest, db: Session = Depends(get
 
 
 @router.post("/{plan_id}/sprint")
+@viewer_allowed  # computes an outlook; writes nothing
 def plan_sprint(plan_id: int, payload: WhatIfRequest, db: Session = Depends(get_tenant_db)):
     """'Sprint to retirement' with the given levers: max 401(k), every equity payout invested; the most
     spending per retirement age and return, the earliest age per spending, and the levers that matter."""

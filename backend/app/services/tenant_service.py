@@ -62,6 +62,43 @@ def drop_tenant_schema(schema_name: str):
         conn.commit()
 
 
+class TenantLimitReached(Exception):
+    """The user already owns the most households a user may create (settings.max_owned_tenants_per_user)."""
+
+
+def owned_tenant_count(db: Session, user_id: int) -> int:
+    from sqlalchemy import func, select
+
+    from app.models.tenant import TenantMembership
+
+    return db.execute(select(func.count(TenantMembership.id)).where(
+        TenantMembership.user_id == user_id, TenantMembership.role == "owner")).scalar_one()
+
+
+def create_owned_tenant(db: Session, *, user_id: int, display_name: str):
+    """Create a household (tenant row, schema, owner membership) for `user_id` and commit.
+
+    Each household is a Postgres schema, so a user may own at most settings.max_owned_tenants_per_user
+    (disabled or not: the schema still exists). Raises TenantLimitReached past that.
+    """
+    from app.config import settings
+    from app.models.tenant import Tenant, TenantMembership
+
+    limit = settings.max_owned_tenants_per_user
+    if owned_tenant_count(db, user_id) >= limit:
+        raise TenantLimitReached(
+            f"You already own {limit} households, the most one account may create. "
+            "An administrator can raise FINANCE_MAX_OWNED_TENANTS_PER_USER.")
+    schema_name = Tenant.generate_schema_name()
+    tenant = Tenant(slug=schema_name, display_name=display_name, schema_name=schema_name)
+    db.add(tenant)
+    db.flush()
+    create_tenant_schema(schema_name)
+    db.add(TenantMembership(user_id=user_id, tenant_id=tenant.id, role="owner", is_default=False))
+    db.commit()
+    return tenant
+
+
 def validate_schema_name(schema: str) -> bool:
     from app.models.tenant import Tenant
 

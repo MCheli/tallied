@@ -1,13 +1,13 @@
 """Tenant management endpoints."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import TenantContext, get_tenant_context
+from app.dependencies import TenantContext, get_tenant_context, viewer_allowed
 from app.models.tenant import Tenant, TenantMembership
-from app.services.tenant_service import create_tenant_schema
+from app.services.tenant_service import TenantLimitReached, create_owned_tenant
 
 router = APIRouter(prefix="/tenants", tags=["tenants"])
 
@@ -44,27 +44,13 @@ def list_tenants(ctx: TenantContext = Depends(get_tenant_context), db: Session =
 
 
 @router.post("/")
+@viewer_allowed  # creates the caller's own household; writes nothing in the one they are viewing
 def create_tenant(body: CreateTenantRequest, ctx: TenantContext = Depends(get_tenant_context), db: Session = Depends(get_db)):
-    """Create a new tenant with the current user as owner."""
-    schema_name = Tenant.generate_schema_name()
-
-    tenant = Tenant(
-        slug=schema_name,
-        display_name=body.display_name,
-        schema_name=schema_name,
-    )
-    db.add(tenant)
-    db.flush()
-
-    create_tenant_schema(schema_name)
-
-    db.add(TenantMembership(
-        user_id=ctx.user_id,
-        tenant_id=tenant.id,
-        role="owner",
-        is_default=False,
-    ))
-    db.commit()
+    """Create a new tenant with the current user as owner (at most FINANCE_MAX_OWNED_TENANTS_PER_USER)."""
+    try:
+        tenant = create_owned_tenant(db, user_id=ctx.user_id, display_name=body.display_name)
+    except TenantLimitReached as e:
+        raise HTTPException(status_code=409, detail=str(e))
 
     return {
         "id": tenant.id,

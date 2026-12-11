@@ -211,17 +211,20 @@ def test_listing_revokes_expired_credentials_stored_as_naive_utc(client, db_sess
     """Postgres returns `timestamp without time zone` as naive; comparing it with an aware now() used to raise."""
     past = (datetime.now(timezone.utc) - timedelta(days=1)).replace(tzinfo=None)
     future = (datetime.now(timezone.utc) + timedelta(days=1)).replace(tzinfo=None)
+    from app.models.tenant import Tenant
+
+    db_session.add(Tenant(id=1, slug="t_one", display_name="One", schema_name="tenant_one", is_active=True))
     db_session.add_all([
         DbCredential(user_id=1, tenant_id=1, pg_username="tld_old", name="old", access_level="read", expires_at=past),
         DbCredential(user_id=1, tenant_id=1, pg_username="tld_new", name="new", access_level="read", expires_at=future),
     ])
     db_session.commit()
     dropped = []
-    with patch.object(dbc, "revoke_db_credential", dropped.append):
+    with patch.object(dbc, "revoke_db_credential", lambda user, schema: dropped.append((user, schema))):
         res = client.get("/api/v1/db-credentials/")
     assert res.status_code == 200, res.text
     active = {c["pg_username"]: c["is_active"] for c in res.json()}
-    assert active == {"tld_old": False, "tld_new": True} and dropped == ["tld_old"]
+    assert active == {"tld_old": False, "tld_new": True} and dropped == [("tld_old", "tenant_one")]
 
 
 # ── CSRF: Origin check on unsafe methods ─────────────────────────────────────

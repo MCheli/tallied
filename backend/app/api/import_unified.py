@@ -22,6 +22,7 @@ from app.ai.schemas import (
     RetirementExtraction,
     RSUExtraction,
 )
+from app.config import settings
 from app.dependencies import TenantContext, get_tenant_context, get_tenant_db
 from app.models.account import Account
 from app.models.import_log import ImportLog
@@ -31,6 +32,7 @@ from app.models.investment import RSUGrant, VestEvent
 from app.models.property import Mortgage
 from app.models.retirement import RetirementAccount, RetirementHolding, RetirementSnapshot
 from app.services.audit_service import log_event
+from app.services.uploads import UploadTooLarge, read_capped
 
 router = APIRouter(prefix="/import", tags=["import-v1"])
 
@@ -157,8 +159,11 @@ def upload_and_process(
     session_id = str(uuid.uuid4())[:12]
     config = CONTEXT_CONFIG[context]
 
-    # Read and encode file
-    file_bytes = file.file.read()
+    # Read the file, refusing anything over the cap before it is all in memory
+    try:
+        file_bytes = read_capped(file.file, settings.max_import_upload_mb * 1024 * 1024)
+    except UploadTooLarge as e:
+        raise HTTPException(status_code=413, detail=str(e))
     filename = file.filename or "upload"
     file_type = filename.rsplit(".", 1)[-1].lower() if "." in filename else "pdf"
 

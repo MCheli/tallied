@@ -25,7 +25,7 @@ class WebhookTargetError(Exception):
     """The delivery URL does not resolve to a public host."""
 
 
-def _resolve_public(url: str) -> tuple[str | None, list]:
+def resolve_public(url: str) -> tuple[str | None, list]:
     """Return (problem, addresses); `problem` is None when every address `url` resolves to is public."""
     try:
         parsed = urlparse(url)
@@ -64,7 +64,7 @@ def validate_webhook_url(url: str) -> str | None:
     Accepts http(s) URLs to public hosts only, so the test and delivery POSTs
     cannot be pointed at localhost, the database, or other private services.
     """
-    return _resolve_public(url)[0]
+    return resolve_public(url)[0]
 
 
 def _client() -> httpx.Client:
@@ -78,7 +78,7 @@ def _post(url: str, body: bytes, headers: dict) -> httpx.Response:
     So resolve it again, refuse any private address, and connect to the checked IP itself, sending the
     original host as the Host header and the TLS server name so httpx never resolves the name again.
     """
-    problem, addresses = _resolve_public(url)
+    problem, addresses = resolve_public(url)
     if problem:
         raise WebhookTargetError(problem)
     parsed = urlparse(url)
