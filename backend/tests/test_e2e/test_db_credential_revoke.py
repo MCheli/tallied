@@ -1,6 +1,10 @@
 """Database credentials against real PostgreSQL: revoking drops the tld_* role, and a viewer cannot write."""
+from datetime import datetime, timezone
+
 import pytest
 from sqlalchemy import text
+
+from app.services.db_credentials import find_leftover_db_roles
 
 pytestmark = pytest.mark.e2e
 
@@ -37,3 +41,51 @@ def test_viewer_membership_is_read_only(client, pg_engine, e2e_setup, seed_test_
         with pg_engine.begin() as conn:
             conn.execute(text("UPDATE tenant_memberships SET role = 'owner' WHERE user_id = :u AND tenant_id = :t"),
                          {"u": e2e_setup["user_id"], "t": e2e_setup["tenant_id"]})
+
+
+def _valid_until(pg_engine, name):
+    with pg_engine.connect() as conn:
+        return conn.execute(text("SELECT rolvaliduntil FROM pg_roles WHERE rolname = :n"), {"n": name}).scalar_one()
+
+
+def test_issued_role_carries_valid_until_its_expiry(client, pg_engine, seed_test_data):
+    """Postgres itself enforces the expiry: pg_roles.rolvaliduntil equals the credential's expires_at."""
+    res = client.post("/api/v1/db-credentials/", json={"name": "e2e-expiry", "expires_in_days": 30})
+    assert res.status_code == 201, res.text
+    cred = res.json()
+    try:
+        until = _valid_until(pg_engine, cred["pg_username"])
+        expires_at = datetime.fromisoformat(cred["expires_at"])
+        assert until is not None and abs((until - expires_at).total_seconds()) < 1
+        assert until > datetime.now(timezone.utc)
+    finally:
+        assert client.delete(f"/api/v1/db-credentials/{cred['id']}").status_code == 200
+
+
+def test_issued_role_without_expiry_has_no_valid_until(client, pg_engine, seed_test_data):
+    res = client.post("/api/v1/db-credentials/", json={"name": "e2e-forever", "expires_in_days": 0})
+    assert res.status_code == 201, res.text
+    cred = res.json()
+    try:
+        assert _valid_until(pg_engine, cred["pg_username"]) is None
+    finally:
+        assert client.delete(f"/api/v1/db-credentials/{cred['id']}").status_code == 200
+
+
+def test_a_tld_role_without_an_active_credential_is_reported_and_left_alone(client, pg_engine, seed_test_data):
+    res = client.post("/api/v1/db-credentials/", json={"name": "e2e-backed"})
+    assert res.status_code == 201, res.text
+    backed = res.json()
+    orphan = "tld_e2e_leftover_check"
+    with pg_engine.begin() as conn:
+        conn.execute(text(f'DROP ROLE IF EXISTS "{orphan}"'))
+        conn.execute(text(f'CREATE ROLE "{orphan}" NOLOGIN'))
+    try:
+        leftover = find_leftover_db_roles()
+        assert orphan in leftover
+        assert backed["pg_username"] not in leftover
+        assert _role_exists(pg_engine, orphan)  # read-only: nothing dropped
+    finally:
+        with pg_engine.begin() as conn:
+            conn.execute(text(f'DROP ROLE IF EXISTS "{orphan}"'))
+        assert client.delete(f"/api/v1/db-credentials/{backed['id']}").status_code == 200

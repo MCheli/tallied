@@ -279,6 +279,12 @@ function switchTab(tab: Tab) {
         <MetricCard label="Active Users" :value="number(stats.active_users, 0)" />
         <MetricCard label="Total Tenants" :value="number(stats.total_tenants, 0)" />
         <MetricCard label="Active Tenants" :value="number(stats.active_tenants, 0)" />
+        <MetricCard
+          label="Leftover DB Roles"
+          :value="number(stats.leftover_db_roles.length, 0)"
+          :subtitle="stats.leftover_db_roles.length ? stats.leftover_db_roles.join(', ') : 'None: every tld_* role has an active credential'"
+          info="Postgres login roles named tld_* that no active database credential accounts for, so they may still log in. Checked read-only against pg_roles; Tallied never drops them on its own. Drop them by hand once checked."
+        />
       </div>
       <div v-else-if="!loading" class="text-sm text-gray-400 dark:text-gray-500 py-8 text-center">No stats available.</div>
     </div>

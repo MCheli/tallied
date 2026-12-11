@@ -12,6 +12,7 @@ from app.models.db_credential import DbCredential
 from app.models.tenant import Tenant, TenantMembership
 from app.models.user import User
 from app.services.audit_service import log_event
+from app.services.db_credentials import warn_about_leftover_db_roles
 from app.services.tenant_service import create_tenant_schema
 
 router = APIRouter(prefix="/platform", tags=["platform-admin"])
@@ -365,6 +366,8 @@ def platform_stats(
         "active_users": active_users,
         "total_tenants": total_tenants,
         "active_tenants": active_tenants,
+        # tld_* roles with no active credential row: they may still log in. Read-only; nothing is dropped.
+        "leftover_db_roles": warn_about_leftover_db_roles(),
     }
 
 

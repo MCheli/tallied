@@ -80,6 +80,10 @@ async def lifespan(app: FastAPI):
     elif not settings.dev_mode and not settings.google_client_id:
         logger.warning("Neither dev mode nor Google SSO is configured. Users will not be able to log in.")
 
+    # Read-only: warn about tld_* roles left behind without an active credential (nothing is dropped).
+    from app.services.db_credentials import warn_about_leftover_db_roles
+    warn_about_leftover_db_roles()
+
     # Platform tables are created by Alembic (backend/entrypoint.sh runs
     # `alembic upgrade head` before the server starts; locally `make seed-test`
     # builds and stamps the database). Nothing is created here.
