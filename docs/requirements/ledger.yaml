@@ -203,7 +203,7 @@ requirements:
       - backend/tests/test_data_rules.py::test_seed_months_ago_helper
       - backend/tests/test_data_rules.py::test_price_cache_keeps_seed_rows
     notes:
-      - "2026-10-29: data ends 2026-02/03; seed address was a real-looking [home address] address; Yahoo overwrote the seed price (investments brief 1.5)."
+      - "2026-10-29: data ends 2026-02/03; seed address was a real address, not the persona's; Yahoo overwrote the seed price (investments brief 1.5)."
       - "2026-10-29: snapshots and transactions end in the current month; persona address only; a seeded price row is used for its day instead of being replaced."
   # ---------------------------------------------------------------------------
   # UNDERSTAND — Spending, Income, Cash, RSU, 401(k), Property, Assets
@@ -333,7 +333,7 @@ requirements:
       - artifacts/screens/retirement/desktop.png
       - artifacts/screens/retirement/mobile.png
     notes:
-      - "2026-10-29: 'T. Rowe Price' and '[redacted]/[redacted]' hard-coded in RetirementView."
+      - "2026-10-29: 'T. Rowe Price' and the owner's balances hard-coded in RetirementView."
       - "2026-10-29: labels come from the data; the statement balance feeds net worth (D2). The older-statement regression test is still to be written."
       - "2026-10-29: the older-statement test found that its snapshot recorded the current balance instead of its own; fixed."
   - id: UND-PROP-001

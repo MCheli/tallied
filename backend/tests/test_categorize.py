@@ -17,7 +17,7 @@ def _setup(db):
     db.flush()
     rows = [
         ("t1", "card", -12.50, "Dunkin'"), ("t2", "card", -45.00, "Shell Oil 1234"), ("t3", "card", 900.00, "Payment"),
-        ("t4", "loan", [redacted], "Payment"), ("t5", "chk", 4000.00, "Inc Payroll"), ("t6", "card", -80.00, "Mystery Shop"),
+        ("t4", "loan", 2319.38, "Payment"), ("t5", "chk", 4000.00, "Inc Payroll"), ("t6", "card", -80.00, "Mystery Shop"),
         ("t7", "card", -30.00, "Shell"),
     ]
     db.add_all([Transaction(id=i, account_id=a, date=date(2026, 10, 1), amount=Decimal(str(v)), merchant=m, source="test") for i, a, v, m in rows])
