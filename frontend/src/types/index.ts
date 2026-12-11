@@ -1155,7 +1155,14 @@ export interface PlatformTenant {
   owner_email: string | null
   owner_name: string | null
 }
-export interface PlatformStats { total_users: number; active_users: number; total_tenants: number; active_tenants: number }
+export interface PlatformStats {
+  total_users: number
+  active_users: number
+  total_tenants: number
+  active_tenants: number
+  /** tld_* Postgres roles with no active database credential (read-only check; nothing is dropped). */
+  leftover_db_roles: string[]
+}
 export interface PlatformUserMembership { tenant_id: number; display_name: string; slug: string; role: string; is_default: boolean }
 export interface PlatformUserDetail {
   id: number

@@ -202,6 +202,41 @@ def list_and_expire(db: Session, *, user_id: int, tenant_id: int) -> list[DbCred
     return list(creds)
 
 
+def find_leftover_db_roles() -> list[str]:
+    """Names of tld_* Postgres roles that no active db_credentials row accounts for, sorted.
+
+    Read-only: such a role may still log in, but nothing here drops or alters it; an admin decides.
+    Returns [] on a database without pg_roles (the SQLite unit tests).
+    """
+    if engine.dialect.name != "postgresql":
+        return []
+    with engine.connect() as conn:
+        rows = conn.execute(text(
+            "SELECT r.rolname FROM pg_roles r "
+            "WHERE left(r.rolname, 4) = 'tld_' "
+            "AND NOT EXISTS (SELECT 1 FROM public.db_credentials c "
+            "                WHERE c.pg_username = r.rolname AND c.is_active) "
+            "ORDER BY r.rolname"
+        )).scalars().all()
+    return list(rows)
+
+
+def warn_about_leftover_db_roles() -> list[str]:
+    """Log one warning naming any leftover tld_* roles (see find_leftover_db_roles). Never raises."""
+    try:
+        leftover = find_leftover_db_roles()
+    except Exception:
+        logger.exception("Could not check for leftover database credential roles")
+        return []
+    if leftover:
+        logger.warning(
+            "%d database role(s) named tld_* have no active database credential and may still log in: %s. "
+            "Drop them by hand once checked (DROP ROLE after revoking their grants).",
+            len(leftover), ", ".join(leftover),
+        )
+    return leftover
+
+
 def revoke_credential(db: Session, credential: DbCredential) -> None:
     """Drop the role, then mark the row inactive. A role already gone counts as dropped.
 

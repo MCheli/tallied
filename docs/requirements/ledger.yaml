@@ -874,7 +874,8 @@ requirements:
       - "Every webhook delivery and test resolves the host again, refuses a private address, connects to the checked IP (Host header and TLS SNI keep the name) and does not follow redirects; a failed test returns one generic message, not the connection error or status (unit tests)."
       - "POST/PUT/PATCH/DELETE on /api/v1 with an Origin (or Referer) that is neither this host, FINANCE_BASE_URL nor FINANCE_CORS_ORIGINS gets 403; requests with X-API-Key or with neither header pass; reads are unaffected (unit tests)."
       - "Only cookie sessions and admin-level API keys may create or re-point a webhook or issue a database credential (unit tests)."
-      - "tld_* roles are created with CONNECTION LIMIT 5 and, when the credential expires, VALID UNTIL its expiry; listing credentials revokes expired ones without failing on the naive expires_at column (unit tests)."
+      - "tld_* roles are created with CONNECTION LIMIT 5 and, when the credential expires, VALID UNTIL its expiry; listing credentials revokes expired ones without failing on the naive expires_at column (unit tests; pg_roles.rolvaliduntil checked on real PostgreSQL in e2e)."
+      - "A tld_* role in pg_roles with no active db_credentials row is reported read-only: one warning naming it at startup, and leftover_db_roles on /platform/stats (Admin Portal, Stats tab). Nothing is dropped or altered (unit tests and e2e)."
       - "After 60 wrong X-API-Key attempts in an hour from one address the API answers 429; valid keys from that address still work (unit test)."
       - "Every response carries X-Content-Type-Options nosniff, X-Frame-Options SAMEORIGIN (the Scalar reference is a same-origin iframe) and Referrer-Policy strict-origin-when-cross-origin (unit test)."
     status: done
@@ -888,10 +889,16 @@ requirements:
       - backend/tests/test_api/test_hardening.py::test_write_api_key_cannot_issue_db_credentials
       - backend/tests/test_api/test_hardening.py::test_db_role_is_created_with_valid_until_and_a_connection_limit
       - backend/tests/test_api/test_hardening.py::test_listing_revokes_expired_credentials_stored_as_naive_utc
+      - backend/tests/test_e2e/test_db_credential_revoke.py::test_issued_role_carries_valid_until_its_expiry
+      - backend/tests/test_e2e/test_db_credential_revoke.py::test_issued_role_without_expiry_has_no_valid_until
+      - backend/tests/test_e2e/test_db_credential_revoke.py::test_a_tld_role_without_an_active_credential_is_reported_and_left_alone
+      - backend/tests/test_api/test_leftover_db_roles.py::test_warning_names_each_leftover_role
+      - backend/tests/test_api/test_leftover_db_roles.py::test_admin_stats_list_leftover_roles
       - backend/tests/test_api/test_hardening.py::test_invalid_api_keys_are_throttled_but_valid_ones_are_not
       - backend/tests/test_security_headers.py::test_api_responses_carry_security_headers
       - backend/app/middleware/csrf.py
     notes:
+      - "2026-12-11: roles issued before #7 carry no VALID UNTIL, and the revoke bug fixed in #61 could leave a role without an active credential. Tallied now reports such leftover tld_* roles (startup warning, Admin Stats card) and leaves dropping them to an admin. The Admin Portal is outside make tour, so the card has no tour screenshot."
       - "2026-11-21: baseline security headers added in app/main.py (weekly sweep)."
       - "2026-11-01: follow-ups from the October security sweep. Webhook and DB-credential writes moved into services. The CREATE ROLE ... CONNECTION LIMIT ... VALID UNTIL statement was checked on local PostgreSQL 16 in a rolled-back transaction. The weekly-recap worker compares TRIGGER_TOKEN in constant time and takes it as a Bearer header (it still accepts ?token=); that needs a wrangler deploy. Not done: receipt forwarding-address verification and SPF/DKIM checks, a shared rate-limit store across workers."
   - id: NFR-MIG-001
