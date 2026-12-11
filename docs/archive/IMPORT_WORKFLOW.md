@@ -104,8 +104,8 @@ Replace all scattered upload buttons and the Chrome extension with a single, coh
 │  Import Data                                              [X]   │
 │                                                                 │
 │  ┌─ AI Summary ────────────────────────────────────────────────┐│
-│  │ Found 12 values from your 2025 W2. Gross pay ($269,131),   ││
-│  │ federal tax ($49,965), state tax ($12,701), and 9 other    ││
+│  │ Found 12 values from your 2025 W2. Gross pay ($210,000),   ││
+│  │ federal tax ($33,600), state tax ($10,500), and 9 other    ││
 │  │ fields were identified. Base salary and RSU income were    ││
 │  │ NOT found — upload a pay stub to get the salary/RSU split. ││
 │  └─────────────────────────────────────────────────────────────┘│
@@ -117,14 +117,14 @@ Replace all scattered upload buttons and the Chrome extension with a single, coh
 │  Database Changes                          [Summary ▾ | Detail] │
 │  ┌─────────────────────────────────────────────────────────────┐│
 │  │ ✅ W2 Records: 1 row updated (2025), 10 fields             ││
-│  │    └─ gross_pay: $250,000 → $269,131                       ││
-│  │    └─ federal_tax: (new) $49,965                           ││
-│  │    └─ state_tax: (new) $12,701                             ││
+│  │    └─ gross_pay: $200,000 → $210,000                       ││
+│  │    └─ federal_tax: (new) $33,600                           ││
+│  │    └─ state_tax: (new) $10,500                             ││
 │  │    └─ ... 7 more fields                                    ││
 │  │                                                            ││
 │  │ ☐ Mortgage: 1 row updated, 2 fields  (unchecked = skip)   ││
-│  │    └─ current_balance: $442,000 → $440,689                 ││
-│  │    └─ monthly_payment: (unchanged) $3,051                  ││
+│  │    └─ current_balance: $364,000 → $362,451                 ││
+│  │    └─ monthly_payment: (unchanged) $2,450                  ││
 │  └─────────────────────────────────────────────────────────────┘│
 │                                                                 │
 │  💬 Ask AI about these findings...                              │

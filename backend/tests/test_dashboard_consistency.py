@@ -52,17 +52,18 @@ def test_property_equity_uses_the_synced_mortgage_balance_and_reports_escrow(cli
     _acct(db_session, "mortgage", "loan_mortgage", "Home Equity")
     db_session.flush()
     db_session.add(PropertyValuation(account_id="house", valuation_date=date(2026, 4, 4), value=Decimal("520000"), source="Realtor.com"))
-    db_session.add(Mortgage(account_id="mortgage", rate=Decimal("0.0375"), monthly_payment=Decimal("3074.70"), escrow=Decimal("865.64"),
-                            original_amount=Decimal("477000"), current_balance=Decimal("440688.82"), origination_date=date(2022, 4, 1)))
-    _snap(db_session, "mortgage", date(2026, 10, 29), -434810.58)  # newer than the stale statement figure
+    db_session.add(Mortgage(account_id="mortgage", rate=Decimal("0.0425"), monthly_payment=Decimal("2319.38"), escrow=Decimal("450.00"),
+                            original_amount=Decimal("380000"), current_balance=Decimal("344500.00"), origination_date=date(2021, 6, 1)))
+    _snap(db_session, "mortgage", date(2026, 10, 29), -342465.85)  # newer than the stale statement figure
     _snap(db_session, "house", date(2026, 4, 4), 520000, "valuation")  # what saving the valuation writes (D2)
     db_session.commit()
 
     s = client.get("/api/v1/property/summary").json()
-    assert s["mortgage"]["balance"] == 434810.58
-    assert s["equity"] == pytest.approx(520000 - 434810.58)
-    assert s["mortgage"]["escrow"] == 865.64
-    assert s["payment_breakdown"] == {"total": 3074.70, "principal": 850.28, "interest": 1358.78, "escrow": 865.64}
+    assert s["mortgage"]["balance"] == 342465.85
+    assert s["equity"] == pytest.approx(520000 - 342465.85)
+    assert s["mortgage"]["escrow"] == 450.00
+    # interest = 342,465.85 × 4.25 % / 12; principal = payment − interest − escrow
+    assert s["payment_breakdown"] == {"total": 2319.38, "principal": 656.48, "interest": 1212.9, "escrow": 450.00}
     snap = client.get("/api/v1/snapshot").json()
     home = next(layer for layer in snap["layers"] if layer["name"] == "Home Equity")
     assert home["total"] == pytest.approx(s["equity"])
@@ -71,16 +72,18 @@ def test_property_equity_uses_the_synced_mortgage_balance_and_reports_escrow(cli
 def test_amortization_reproduces_the_lender_statement_and_ends_at_maturity(client, db_session):
     _acct(db_session, "mortgage", "loan_mortgage", "Home Equity")
     db_session.flush()
-    db_session.add(Mortgage(account_id="mortgage", rate=Decimal("0.0375"), monthly_payment=Decimal("3074.70"), escrow=Decimal("865.64"),
-                            original_amount=Decimal("477000"), current_balance=Decimal("434810.58"),
-                            origination_date=date(2022, 4, 1), original_payoff_date=date(2052, 4, 1)))
+    # Claudius's 30-year loan: 380,000 at 4.25 %, P&I 1,869.38 + escrow 450. The expected October 2026
+    # row (payment 64) comes from the closed-form balance formula, not from the code under test.
+    db_session.add(Mortgage(account_id="mortgage", rate=Decimal("0.0425"), monthly_payment=Decimal("2319.38"), escrow=Decimal("450.00"),
+                            original_amount=Decimal("380000"), current_balance=Decimal("342465.85"),
+                            origination_date=date(2021, 6, 1), original_payoff_date=date(2051, 6, 1)))
     db_session.commit()
     data = client.get("/api/v1/property/amortization").json()
     rows = {r["date"]: r for r in data["schedule"]}
     oct_2026 = rows["2026-10-01"]
-    assert (oct_2026["principal"], oct_2026["interest"], oct_2026["balance"]) == (847.63, 1361.43, 434810.58)
-    assert data["schedule"][0]["date"] == "2022-05-01"
-    assert data["summary"]["payoff_date"] == "2052-04-01"
+    assert (oct_2026["principal"], oct_2026["interest"], oct_2026["balance"]) == (654.16, 1215.22, 342465.85)
+    assert data["schedule"][0]["date"] == "2021-07-01"
+    assert data["summary"]["payoff_date"] == "2051-06-01"
     assert len(data["schedule"]) == 360
 
 
