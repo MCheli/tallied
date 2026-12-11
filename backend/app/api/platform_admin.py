@@ -1,5 +1,7 @@
 """Platform admin endpoints for managing users and tenants."""
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import func, select, text
@@ -11,9 +13,12 @@ from app.models.api_key import ApiKey
 from app.models.db_credential import DbCredential
 from app.models.tenant import Tenant, TenantMembership
 from app.models.user import User
+from app.services import table_rows
 from app.services.audit_service import log_event
 from app.services.db_credentials import warn_about_leftover_db_roles
 from app.services.tenant_service import create_tenant_schema
+
+logger = logging.getLogger("tallied.platform_admin")
 
 router = APIRouter(prefix="/platform", tags=["platform-admin"])
 
@@ -324,13 +329,10 @@ def get_tenant_detail(
             {"schema": tenant.schema_name},
         ).fetchall()
         for (table_name,) in rows:
-            count = db.execute(
-                text(f'SELECT COUNT(*) FROM "{tenant.schema_name}"."{table_name}"')
-            ).scalar() or 0
-            table_counts[table_name] = count
+            table_counts[table_name] = table_rows.count_rows(db, table_name, schema=tenant.schema_name)
     except Exception:
         # SQLite or other DB without schema support — skip table counts
-        pass
+        logger.info("Table counts unavailable for tenant %s", tenant.id, exc_info=True)
 
     return {
         "id": tenant.id,

@@ -29,6 +29,8 @@ def _schemas(conn) -> list[str]:
 def upgrade() -> None:
     conn = op.get_bind()
     for schema in _schemas(conn):
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'ALTER TABLE "{schema}".household_profile ADD COLUMN IF NOT EXISTS ss_earnings JSON'))
     conn.execute(sa.text("SET search_path TO public"))
 
@@ -36,5 +38,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     for schema in _schemas(conn):
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'ALTER TABLE "{schema}".household_profile DROP COLUMN IF EXISTS ss_earnings'))
     conn.execute(sa.text("SET search_path TO public"))

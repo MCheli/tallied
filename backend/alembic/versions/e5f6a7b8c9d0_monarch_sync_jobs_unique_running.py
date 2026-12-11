@@ -31,6 +31,8 @@ def _get_tenant_schemas() -> list[str]:
 def upgrade() -> None:
     conn = op.get_bind()
     for schema in _get_tenant_schemas():
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'SET search_path TO "{schema}"'))
         # First, collapse any pre-existing duplicate 'running' rows so the
         # unique index can be created. Keep the most recent, fail the rest.
@@ -54,6 +56,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     for schema in _get_tenant_schemas():
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'SET search_path TO "{schema}"'))
         conn.execute(sa.text("DROP INDEX IF EXISTS uq_monarch_sync_jobs_one_running"))
     conn.execute(sa.text('SET search_path TO public'))

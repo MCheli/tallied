@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import engine
 from app.models.db_credential import DbCredential
+from app.sql_identifiers import identifier_sql
 
 logger = logging.getLogger("tallied")
 
@@ -45,44 +46,34 @@ def create_db_credential(tenant_schema: str, access_level: str = "read", expires
 
     with engine.connect() as conn:
         # Create role with login, a connection cap and (when set) an expiry
-        valid_until = " VALID UNTIL :until" if expires_at else ""
+        create = "CREATE ROLE {role} LOGIN PASSWORD :pw CONNECTION LIMIT {limit}"
         params = {"pw": password}
         if expires_at:
+            create += " VALID UNTIL :until"
             params["until"] = expires_at.astimezone(timezone.utc).isoformat()
-        conn.execute(
-            text(f'CREATE ROLE "{username}" LOGIN PASSWORD :pw CONNECTION LIMIT {CONNECTION_LIMIT}{valid_until}'),
-            params,
-        )
+        conn.execute(identifier_sql(create, role=username, limit=CONNECTION_LIMIT), params)
 
-        # SECURITY: Lock down the role
-        # Revoke default public schema access
-        conn.execute(text(f'REVOKE ALL ON SCHEMA public FROM "{username}"'))
-        conn.execute(text(f'REVOKE ALL ON ALL TABLES IN SCHEMA public FROM "{username}"'))
-        # Lock search_path to only the tenant schema (hides other schemas in \dn)
-        conn.execute(text(f'ALTER ROLE "{username}" SET search_path TO "{tenant_schema}"'))
-
-        # Grant access ONLY to the specific tenant schema
-        conn.execute(text(f'GRANT USAGE ON SCHEMA "{tenant_schema}" TO "{username}"'))
         if access_level == "readwrite":
-            conn.execute(
-                text(f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{tenant_schema}" TO "{username}"')
-            )
-            conn.execute(
-                text(
-                    f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{tenant_schema}" '
-                    f'GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "{username}"'
-                )
+            table_grants = (
+                "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {schema} TO {role}",
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {role}",
             )
         else:
-            conn.execute(
-                text(f'GRANT SELECT ON ALL TABLES IN SCHEMA "{tenant_schema}" TO "{username}"')
+            table_grants = (
+                "GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role}",
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO {role}",
             )
-            conn.execute(
-                text(
-                    f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{tenant_schema}" '
-                    f'GRANT SELECT ON TABLES TO "{username}"'
-                )
-            )
+        for template in (
+            # SECURITY: Lock down the role. Revoke default public schema access
+            "REVOKE ALL ON SCHEMA public FROM {role}",
+            "REVOKE ALL ON ALL TABLES IN SCHEMA public FROM {role}",
+            # Lock search_path to only the tenant schema (hides other schemas in \dn)
+            "ALTER ROLE {role} SET search_path TO {schema}",
+            # Grant access ONLY to the specific tenant schema
+            "GRANT USAGE ON SCHEMA {schema} TO {role}",
+            *table_grants,
+        ):
+            conn.execute(identifier_sql(template, role=username, schema=tenant_schema))
         conn.commit()
 
     connection_string = (

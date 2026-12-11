@@ -40,6 +40,7 @@ from sqlalchemy.pool import NullPool
 
 from app.config import settings
 from app.database import engine
+from app.sql_identifiers import identifier_sql
 
 logger = logging.getLogger("tallied.sql_runner")
 
@@ -129,10 +130,13 @@ def ensure_runner_role(schema: str) -> str:
             with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
                 _retire_legacy_shared_role(conn)
                 _ensure_role(conn, role, schema)
-                conn.execute(text(f'GRANT USAGE ON SCHEMA "{schema}" TO {role}'))
-                conn.execute(text(f'GRANT SELECT ON ALL TABLES IN SCHEMA "{schema}" TO {role}'))
-                conn.execute(text(f'GRANT SELECT ON ALL SEQUENCES IN SCHEMA "{schema}" TO {role}'))
-                conn.execute(text(f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{schema}" GRANT SELECT ON TABLES TO {role}'))
+                for template in (
+                    "GRANT USAGE ON SCHEMA {schema} TO {role}",
+                    "GRANT SELECT ON ALL TABLES IN SCHEMA {schema} TO {role}",
+                    "GRANT SELECT ON ALL SEQUENCES IN SCHEMA {schema} TO {role}",
+                    "ALTER DEFAULT PRIVILEGES IN SCHEMA {schema} GRANT SELECT ON TABLES TO {role}",
+                ):
+                    conn.execute(identifier_sql(template, schema=schema, role=role))
         except SQLAlchemyError as e:
             # Only the SQL runner is affected; not cached, so it is retried once the role is fixed.
             logger.error("Could not set up %s (the database role needs CREATEROLE): %s",
@@ -150,7 +154,8 @@ def _ensure_role(conn: Connection, role: str, schema: str) -> None:
     if not exists:
         # A new role holds no grants of its own; what PUBLIC may do in `public` is locked down by
         # scripts/setup_postgres_roles.py (no table grants to PUBLIC).
-        conn.execute(text(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT"))
+        conn.execute(identifier_sql("CREATE ROLE {role} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT",
+                                    role=role))
         logger.info("Created %s role", role)
     # Every first use in a process: LOGIN with the derived password (roles made before 2026-12-04 were
     # NOLOGIN and used through SET ROLE) and the role's own defaults, in case a query ever ran without ours.
@@ -158,12 +163,14 @@ def _ensure_role(conn: Connection, role: str, schema: str) -> None:
     # NOREPLICATION or NOBYPASSRLS in ALTER ROLE need that privilege. CREATE ROLE above set them, and an app
     # role without them cannot grant them back.
     conn.execute(
-        text(f"ALTER ROLE {role} LOGIN NOCREATEROLE NOINHERIT CONNECTION LIMIT {RUNNER_CONNECTION_LIMIT} PASSWORD :pw"),
+        identifier_sql("ALTER ROLE {role} LOGIN NOCREATEROLE NOINHERIT CONNECTION LIMIT {limit} PASSWORD :pw",
+                       role=role, limit=RUNNER_CONNECTION_LIMIT),
         {"pw": runner_password(role)},
     )
-    conn.execute(text(f'ALTER ROLE {role} SET search_path TO "{schema}"'))
-    conn.execute(text(f"ALTER ROLE {role} SET default_transaction_read_only TO on"))
-    conn.execute(text(f"ALTER ROLE {role} SET statement_timeout TO {STATEMENT_TIMEOUT_MS}"))
+    conn.execute(identifier_sql("ALTER ROLE {role} SET search_path TO {schema}", role=role, schema=schema))
+    conn.execute(identifier_sql("ALTER ROLE {role} SET default_transaction_read_only TO on", role=role))
+    conn.execute(identifier_sql("ALTER ROLE {role} SET statement_timeout TO {ms}", role=role,
+                                ms=STATEMENT_TIMEOUT_MS))
     # The role must belong to nothing: before 2026-12-04 the app role was granted membership the other
     # way round (app -> runner), which is harmless, but nothing may make the runner a member of anything.
     memberships = conn.execute(
@@ -172,7 +179,7 @@ def _ensure_role(conn: Connection, role: str, schema: str) -> None:
         {"r": role},
     ).scalars().all()
     for parent in memberships:
-        conn.execute(text(f'REVOKE "{parent}" FROM {role}'))
+        conn.execute(identifier_sql("REVOKE {parent} FROM {role}", parent=parent, role=role))
         logger.warning("Revoked %s's membership in %s", role, parent)
 
 
@@ -197,8 +204,9 @@ def _retire_legacy_shared_role(conn: Connection) -> None:
     if not conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": LEGACY_SHARED_ROLE}).scalar():
         return
     try:
-        conn.execute(text(f"DROP OWNED BY {LEGACY_SHARED_ROLE}"))  # revokes its grants in this database
-        conn.execute(text(f"DROP ROLE {LEGACY_SHARED_ROLE}"))
+        # DROP OWNED revokes its grants in this database
+        conn.execute(identifier_sql("DROP OWNED BY {role}", role=LEGACY_SHARED_ROLE))
+        conn.execute(identifier_sql("DROP ROLE {role}", role=LEGACY_SHARED_ROLE))
         logger.info("Dropped the shared %s role", LEGACY_SHARED_ROLE)
     except SQLAlchemyError:
         # Unused from now on, but it still holds SELECT on tenant schemas: say how to remove it by hand.
@@ -233,8 +241,8 @@ def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> 
                                 "See docs/DEPLOYING.md.") from None
     with conn:
         conn.execute(text("SET TRANSACTION READ ONLY"))
-        conn.execute(text(f"SET LOCAL statement_timeout = {STATEMENT_TIMEOUT_MS}"))
-        conn.execute(text(f'SET LOCAL search_path TO "{schema}"'))
+        conn.execute(identifier_sql("SET LOCAL statement_timeout = {ms}", ms=STATEMENT_TIMEOUT_MS))
+        conn.execute(identifier_sql("SET LOCAL search_path TO {schema}", schema=schema))
         try:
             return _execute(conn, sql)
         finally:

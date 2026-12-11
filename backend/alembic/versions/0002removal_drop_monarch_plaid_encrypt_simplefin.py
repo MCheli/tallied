@@ -31,8 +31,14 @@ def upgrade() -> None:
 
     conn = op.get_bind()
     for schema in _tenant_schemas(conn):
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'DROP TABLE IF EXISTS "{schema}".monarch_account_configs'))
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'DROP TABLE IF EXISTS "{schema}".monarch_links'))
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'DROP TABLE IF EXISTS "{schema}".plaid_links'))
 
         has_links = conn.execute(sa.text(
@@ -40,10 +46,14 @@ def upgrade() -> None:
         ), {"s": schema}).scalar()
         if not has_links:
             continue
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         rows = conn.execute(sa.text(f'SELECT id, access_url FROM "{schema}".simplefin_links')).fetchall()
         for row_id, access_url in rows:
             if access_url and not is_encrypted(access_url):
                 conn.execute(
+                    # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+                    # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
                     sa.text(f'UPDATE "{schema}".simplefin_links SET access_url = :v WHERE id = :id'),
                     {"v": encrypt_secret(access_url), "id": row_id},
                 )

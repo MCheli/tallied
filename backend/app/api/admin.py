@@ -2,13 +2,14 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import inspect, select, text
+from sqlalchemy import inspect, select
 from sqlalchemy.orm import Session
 
 from app.dependencies import TenantContext, get_tenant_context, get_tenant_db
 from app.models.account import Account
 from app.models.balance import BalanceSnapshot
 from app.models.transaction import Transaction
+from app.services import table_rows
 
 logger = logging.getLogger("tallied.admin")
 
@@ -58,7 +59,7 @@ def list_tables(
     results = []
     for table in sorted(table_names):
         try:
-            row_count = db.execute(text(f'SELECT COUNT(*) FROM "{table}"')).scalar()
+            row_count = table_rows.count_rows(db, table)
         except Exception:
             logger.warning("Could not count rows in %s.%s", schema, table, exc_info=True)
             row_count = None
@@ -69,9 +70,7 @@ def list_tables(
             try:
                 cols = [c["name"] for c in inspector.get_columns(table, schema=schema)]
                 if date_col in cols:
-                    most_recent = db.execute(
-                        text(f'SELECT MAX({date_col}) FROM "{table}"')
-                    ).scalar()
+                    most_recent = table_rows.max_value(db, table, date_col)
                     if most_recent and hasattr(most_recent, "isoformat"):
                         most_recent = most_recent.isoformat()
                     elif most_recent:
@@ -108,11 +107,8 @@ def get_table_rows(
 
     columns = [c["name"] for c in inspector.get_columns(table_name, schema=schema)]
 
-    total = db.execute(text(f'SELECT COUNT(*) FROM "{table_name}"')).scalar()
-    rows_raw = db.execute(
-        text(f'SELECT * FROM "{table_name}" LIMIT :limit OFFSET :offset'),
-        {"limit": limit, "offset": offset},
-    ).fetchall()
+    total = table_rows.count_rows(db, table_name)
+    rows_raw = table_rows.page_rows(db, table_name, columns, limit, offset)
 
     rows = [
         {col: _coerce(val) for col, val in zip(columns, row)} for row in rows_raw

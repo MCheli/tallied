@@ -29,6 +29,8 @@ def _get_tenant_schemas() -> list[str]:
 def upgrade() -> None:
     conn = op.get_bind()
     for schema in _get_tenant_schemas():
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'SET search_path TO "{schema}"'))
         conn.execute(sa.text("""
             CREATE TABLE IF NOT EXISTS monarch_links (
@@ -60,6 +62,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     conn = op.get_bind()
     for schema in _get_tenant_schemas():
+        # Identifiers only: the schema name comes from the catalog (tenant_%), other names are constants here.
+        # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.execute(sa.text(f'SET search_path TO "{schema}"'))
         conn.execute(sa.text("DROP TABLE IF EXISTS monarch_account_configs"))
         conn.execute(sa.text("DROP TABLE IF EXISTS monarch_links"))

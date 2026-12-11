@@ -14,6 +14,7 @@ from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from app.database import Base, SessionLocal, engine
+from app.sql_identifiers import identifier_sql
 
 logger = logging.getLogger("tallied.tenant")
 
@@ -49,8 +50,8 @@ def tenant_tables():
 def create_tenant_schema(schema_name: str):
     """Create a new PostgreSQL schema and populate it with all financial tables."""
     with engine.connect() as conn:
-        conn.execute(text(f'CREATE SCHEMA IF NOT EXISTS "{schema_name}"'))
-        conn.execute(text(f'SET search_path TO "{schema_name}"'))
+        conn.execute(identifier_sql("CREATE SCHEMA IF NOT EXISTS {schema}", schema=schema_name))
+        conn.execute(search_path_sql(schema_name, include_public=False))
         Base.metadata.create_all(bind=conn, tables=tenant_tables())
         conn.commit()
 
@@ -58,7 +59,7 @@ def create_tenant_schema(schema_name: str):
 def drop_tenant_schema(schema_name: str):
     """Drop a tenant's schema and all its data. Use with caution."""
     with engine.connect() as conn:
-        conn.execute(text(f'DROP SCHEMA IF EXISTS "{schema_name}" CASCADE'))
+        conn.execute(identifier_sql("DROP SCHEMA IF EXISTS {schema} CASCADE", schema=schema_name))
         conn.commit()
 
 
@@ -105,6 +106,12 @@ def validate_schema_name(schema: str) -> bool:
     return Tenant.validate_schema_name(schema)
 
 
+def search_path_sql(schema: str, *, include_public: bool = True):
+    """`SET search_path TO "<schema>"[, public]` for a schema name that is a plain identifier."""
+    template = "SET search_path TO {schema}, public" if include_public else "SET search_path TO {schema}"
+    return identifier_sql(template, schema=schema)
+
+
 def attach_tenant_search_path(db: Session, schema: str, *, include_public: bool = True):
     """Make an existing Session resolve `schema` on every transaction (survives commits).
 
@@ -113,13 +120,13 @@ def attach_tenant_search_path(db: Session, schema: str, *, include_public: bool 
     """
     if not validate_schema_name(schema):
         raise ValueError(f"Invalid tenant schema name: {schema!r}")
-    path = f'"{schema}", public' if include_public else f'"{schema}"'
+    set_path = search_path_sql(schema, include_public=include_public)
 
     def _set_search_path(session, transaction, connection):
-        connection.execute(text(f"SET search_path TO {path}"))
+        connection.execute(set_path)
 
     event.listen(db, "after_begin", _set_search_path)
-    db.connection().execute(text(f"SET search_path TO {path}"))
+    db.connection().execute(set_path)
     return _set_search_path
 
 
@@ -137,20 +144,20 @@ def tenant_session(schema: str, *, include_public: bool = True, read_only: bool 
     if not validate_schema_name(schema):
         raise ValueError(f"Invalid tenant schema name: {schema!r}")
 
-    path = f'"{schema}", public' if include_public else f'"{schema}"'
+    set_path = search_path_sql(schema, include_public=include_public)
 
     read_only = read_only and SessionLocal.kw["bind"].dialect.name == "postgresql"
 
     def _set_search_path(session, transaction, connection):
         if read_only:
             connection.execute(text("SET TRANSACTION READ ONLY"))
-        connection.execute(text(f"SET search_path TO {path}"))
+        connection.execute(set_path)
 
     db = SessionLocal()
     event.listen(db, "after_begin", _set_search_path)
     try:
         # Force a connection + transaction so search_path is set immediately
-        db.connection().execute(text(f"SET search_path TO {path}"))
+        db.connection().execute(set_path)
         yield db
     finally:
         event.remove(db, "after_begin", _set_search_path)
