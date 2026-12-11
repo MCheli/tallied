@@ -1166,8 +1166,10 @@ export interface PlatformStats {
   active_users: number
   total_tenants: number
   active_tenants: number
-  /** tld_* Postgres roles with no active database credential (read-only check; nothing is dropped). */
+  /** tld_* Postgres roles with no active database credential that can still log in (read-only check; nothing is dropped). */
   leftover_db_roles: string[]
+  /** How many such roles are set NOLOGIN (kept on purpose; not a login risk). */
+  disabled_leftover_db_roles: number
 }
 export interface PlatformUserMembership { tenant_id: number; display_name: string; slug: string; role: string; is_default: boolean }
 export interface PlatformUserDetail {

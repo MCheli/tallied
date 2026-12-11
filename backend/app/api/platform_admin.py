@@ -363,13 +363,16 @@ def platform_stats(
     active_tenants = db.execute(
         select(func.count()).select_from(Tenant).where(Tenant.is_active.is_(True))
     ).scalar() or 0
+    # tld_* roles with no active credential row. Read-only; nothing is dropped.
+    leftover = warn_about_leftover_db_roles()
     return {
         "total_users": total_users,
         "active_users": active_users,
         "total_tenants": total_tenants,
         "active_tenants": active_tenants,
-        # tld_* roles with no active credential row: they may still log in. Read-only; nothing is dropped.
-        "leftover_db_roles": warn_about_leftover_db_roles(),
+        # Only those that can still log in; NOLOGIN ones are counted separately, not a login risk.
+        "leftover_db_roles": leftover.can_login,
+        "disabled_leftover_db_roles": len(leftover.disabled),
     }
 
 
