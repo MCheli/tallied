@@ -100,15 +100,44 @@ def create_db_credential(tenant_schema: str, access_level: str = "read", expires
     }
 
 
-def revoke_db_credential(username: str) -> None:
-    """Drop a Postgres role, revoking all access."""
+class RevokeFailed(Exception):
+    """The Postgres role could not be dropped; it still exists and can still log in."""
+
+
+def revoke_db_credential(username: str, tenant_schema: str) -> None:
+    """Drop a Postgres role, revoking all access. A role that is already gone counts as revoked.
+
+    The role only ever holds the grants create_db_credential gave it in `tenant_schema` (it owns nothing),
+    so those are revoked explicitly before DROP ROLE. REASSIGN/DROP OWNED would need membership in the
+    role, which the app's CREATEROLE (non-superuser) login does not have.
+    Raises on any failure, so callers only mark the credential inactive once the role is really gone.
+    """
+    if not tenant_schema.replace("_", "").isalnum():
+        raise ValueError(f"Invalid tenant schema {tenant_schema!r}")
     with engine.connect() as conn:
-        # Revoke all privileges first to avoid "role cannot be dropped" errors
-        conn.execute(text(f'REASSIGN OWNED BY "{username}" TO tallied'))
-        conn.execute(text(f'DROP OWNED BY "{username}"'))
-        conn.execute(text(f'DROP ROLE IF EXISTS "{username}"'))
+        exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :u"), {"u": username}).first()
+        if exists is None:
+            logger.info("Database credential %s: role already gone", username)
+            return
+        schema_exists = conn.execute(
+            text("SELECT 1 FROM pg_namespace WHERE nspname = :s"), {"s": tenant_schema}).first()
+        if schema_exists is not None:
+            conn.execute(text(
+                f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{tenant_schema}" REVOKE ALL ON TABLES FROM "{username}"'))
+            conn.execute(text(f'REVOKE ALL ON ALL TABLES IN SCHEMA "{tenant_schema}" FROM "{username}"'))
+            conn.execute(text(f'REVOKE ALL ON SCHEMA "{tenant_schema}" FROM "{username}"'))
+        conn.execute(text(f'DROP ROLE "{username}"'))
         conn.commit()
     logger.info(f"Revoked database credential: {username}")
+
+
+def _tenant_schema(db: Session, tenant_id: int) -> str:
+    from app.models.tenant import Tenant
+
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise ValueError(f"Tenant {tenant_id} not found")
+    return tenant.schema_name
 
 
 def as_utc(value: datetime) -> datetime:
@@ -148,20 +177,25 @@ def list_and_expire(db: Session, *, user_id: int, tenant_id: int) -> list[DbCred
     for c in creds:
         if c.is_active and c.expires_at and as_utc(c.expires_at) <= now:
             try:
-                revoke_db_credential(c.pg_username)
-            except Exception as e:
-                logger.error(f"Failed to revoke expired credential {c.pg_username}: {e}")
+                revoke_db_credential(c.pg_username, _tenant_schema(db, c.tenant_id))
+            except Exception as e:  # stays active, so the next listing tries again; VALID UNTIL already stops logins
+                logger.error("Failed to drop expired database credential %s; left active to retry: %s",
+                             c.pg_username, e)
+                continue
             c.is_active = False
     db.commit()
     return list(creds)
 
 
 def revoke_credential(db: Session, credential: DbCredential) -> None:
-    """Drop the role and mark the row inactive, even when the role is already gone."""
+    """Drop the role, then mark the row inactive. A role already gone counts as dropped.
+
+    If the drop fails the row stays active (the role can still log in) and RevokeFailed is raised.
+    """
     try:
-        revoke_db_credential(credential.pg_username)
+        revoke_db_credential(credential.pg_username, _tenant_schema(db, credential.tenant_id))
     except Exception as e:
-        logger.error(f"Failed to revoke Postgres role {credential.pg_username}: {e}")
-        # Mark as inactive even if role drop fails (role may have been manually removed)
+        logger.error("Failed to drop Postgres role %s; credential left active: %s", credential.pg_username, e)
+        raise RevokeFailed(f"Could not drop database role {credential.pg_username}; it is still active.") from e
     credential.is_active = False
     db.commit()

@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     rate_limit_per_hour: int = 1000  # Max requests per hour per API key / user
     login_rate_limit_per_hour: int = 100  # Max dev-login attempts per hour per IP (tours log in repeatedly)
     invalid_api_key_rate_limit_per_hour: int = 60  # Max wrong X-API-Key attempts per hour per client address
+    max_owned_tenants_per_user: int = 5  # POST /tenants refuses past this many households owned (each is a schema)
+    max_import_upload_mb: int = 20  # document imports: larger uploads get 413 (base64 to Claude stays under its 32 MB)
 
     # App
     base_url: str = "http://localhost:8000"  # Used for OAuth redirect URLs

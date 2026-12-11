@@ -9,7 +9,7 @@ from pydantic import BaseModel
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
-from app.dependencies import TenantContext, get_tenant_context, get_tenant_db
+from app.dependencies import TenantContext, get_tenant_context, get_tenant_db, viewer_allowed
 
 router = APIRouter(prefix="/admin", tags=["schema"])
 
@@ -266,6 +266,7 @@ class SQLQuery(BaseModel):
 
 
 @router.post("/query")
+@viewer_allowed  # read-only transaction as a role without write grants
 def run_query(
     body: SQLQuery,
     db: Session = Depends(get_tenant_db),

@@ -8,13 +8,16 @@ encrypted (services/crypto.py).
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
+import socket
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlparse
 
 import aiohttp
+from aiohttp.abc import AbstractResolver
 from sqlalchemy.orm import Session
 
 from app.models.simplefin_link import SimpleFinAccountConfig, SimpleFinLink
@@ -110,12 +113,46 @@ def normalize(raw: dict) -> ProviderSnapshot:
     return ProviderSnapshot(accounts=accounts, warnings=warnings)
 
 
-def _require_public_https(url: str, what: str) -> None:
-    """Refuse a SimpleFIN URL that is not https to a public host (no localhost, LAN or Docker addresses)."""
-    from app.services.webhook_service import validate_webhook_url
+def _require_public_https(url: str, what: str) -> list:
+    """Refuse a SimpleFIN URL that is not https to a public host (no localhost, LAN or Docker addresses).
+    Returns the public addresses the host resolved to just now."""
+    from app.services.webhook_service import resolve_public
 
-    if not url.startswith("https://") or validate_webhook_url(url) is not None:
+    problem, addresses = resolve_public(url) if url.startswith("https://") else ("not https", [])
+    if problem:
         raise ProviderError(f"The SimpleFIN {what} must be an https URL on a public host.", status_code=400)
+    return addresses
+
+
+class _PinnedResolver(AbstractResolver):
+    """Hands aiohttp the addresses that were checked, so it never resolves the name again: a DNS answer
+    that changes between the check and the connect (rebinding) cannot send the request to a private
+    address. TLS still verifies the certificate against the original host name."""
+
+    def __init__(self, host: str, addresses: list):
+        self._host = host
+        self._addresses = addresses
+
+    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_INET) -> list[dict]:
+        if host != self._host:
+            raise OSError(f"SimpleFIN request went to an unchecked host {host!r}")
+        return [
+            {"hostname": host, "host": str(ip), "port": port,
+             "family": socket.AF_INET6 if ip.version == 6 else socket.AF_INET,
+             "proto": 0, "flags": socket.AI_NUMERICHOST}
+            for ip in self._addresses
+        ]
+
+    async def close(self) -> None:
+        return None
+
+
+async def _pinned_session(url: str, what: str, timeout: aiohttp.ClientTimeout) -> aiohttp.ClientSession:
+    """A ClientSession that may only connect to `url`'s host at the public addresses checked just now
+    (the same check webhook delivery uses)."""
+    addresses = await asyncio.to_thread(_require_public_https, url, what)
+    connector = aiohttp.TCPConnector(resolver=_PinnedResolver(urlparse(url).hostname, addresses))
+    return aiohttp.ClientSession(timeout=timeout, connector=connector)
 
 
 class SimpleFinProvider:
@@ -140,7 +177,7 @@ class SimpleFinProvider:
         """Exchange a single-use setup token for the permanent access URL."""
         claim_url = self.decode_setup_token(setup_token)
         timeout = aiohttp.ClientTimeout(total=30)
-        async with aiohttp.ClientSession(timeout=timeout) as s:
+        async with await _pinned_session(claim_url, "claim URL", timeout) as s:
             # No redirects, and the body is never echoed: a crafted token must not turn this into a proxy
             # that fetches internal URLs and hands back what they say.
             async with s.post(claim_url, headers={"Content-Length": "0", "User-Agent": USER_AGENT},
@@ -162,10 +199,9 @@ class SimpleFinProvider:
         end = int(datetime.now(timezone.utc).timestamp())
         start = end - HISTORY_DAYS * 24 * 3600
         url = f"{p.scheme}://{p.hostname}{p.path}/accounts?start-date={start}&end-date={end}&pending=1"
-        _require_public_https(url, "access URL")
         auth = aiohttp.BasicAuth(p.username, p.password)
         timeout = aiohttp.ClientTimeout(total=120)
-        async with aiohttp.ClientSession(timeout=timeout) as s:
+        async with await _pinned_session(url, "access URL", timeout) as s:
             async with s.get(url, auth=auth, headers={"User-Agent": USER_AGENT}, allow_redirects=False) as r:
                 if r.status in (401, 403):
                     raise ProviderError("SimpleFIN access URL was revoked. Re-claim a fresh setup token in Settings.", status_code=401)

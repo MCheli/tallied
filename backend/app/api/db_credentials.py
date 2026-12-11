@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.dependencies import TenantContext, get_tenant_context, require_permission
 from app.models.db_credential import DbCredential
-from app.services.db_credentials import as_utc, issue_credential, list_and_expire, revoke_credential
+from app.services.db_credentials import RevokeFailed, as_utc, issue_credential, list_and_expire, revoke_credential
 
 logger = logging.getLogger("tallied")
 
@@ -139,5 +139,8 @@ def revoke_db_credential_endpoint(
     if not credential.is_active:
         raise HTTPException(status_code=400, detail="Credential already revoked")
 
-    revoke_credential(db, credential)
+    try:
+        revoke_credential(db, credential)
+    except RevokeFailed as e:
+        raise HTTPException(status_code=502, detail=f"{e} Try again; if it keeps failing, check the server log.")
     return {"message": "Database credential revoked"}

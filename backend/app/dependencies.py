@@ -27,6 +27,27 @@ class TenantContext:
     tenant_schema: str
     auth_method: str = "cookie"  # "cookie" | "api_key"
     permissions: str = "admin"  # effective permission level; cookies act as the user
+    role: str = "owner"  # the user's membership role in this tenant: "owner" | "viewer"
+
+
+VIEWER_READ_ONLY = "Viewers have read-only access to this household"
+
+
+def viewer_allowed(endpoint):
+    """Mark a non-GET route a tenant viewer may still call: it computes or reads and writes nothing
+    in the tenant (what-if outlooks, the read-only SQL runner), or it is gated elsewhere (platform admin)."""
+    endpoint.viewer_allowed = True
+    return endpoint
+
+
+def _refuse_viewer_writes(ctx: TenantContext, request: Request) -> None:
+    """A viewer membership is read-only: every unsafe method is refused unless the route is marked
+    with @viewer_allowed. Enforced here so that no write route can forget it."""
+    if ctx.role != "viewer" or request.method.upper() in SAFE_METHODS:
+        return
+    if getattr(request.scope.get("endpoint"), "viewer_allowed", False):
+        return
+    raise HTTPException(status_code=403, detail=VIEWER_READ_ONLY)
 
 
 def get_tenant_context(request: Request) -> TenantContext:
@@ -36,12 +57,15 @@ def get_tenant_context(request: Request) -> TenantContext:
     1. JWT cookie (tallied_token) — set by browser login
     2. X-API-Key header — for programmatic access; the key's `permissions`
        decide which HTTP methods it may use (read: safe methods only).
+
+    A viewer membership is read-only either way (see `_refuse_viewer_writes`).
     """
     api_key = request.headers.get("X-API-Key")
     if api_key:
         ctx = _resolve_api_key(api_key, request)
         if ctx.permissions == "read" and request.method.upper() not in SAFE_METHODS:
             raise HTTPException(status_code=403, detail="This API key is read-only")
+        _refuse_viewer_writes(ctx, request)
         return ctx
 
     token = request.cookies.get("tallied_token")
@@ -57,7 +81,8 @@ def get_tenant_context(request: Request) -> TenantContext:
         )
     except (JWTError, KeyError, ValueError):
         raise HTTPException(status_code=401, detail="Invalid token")
-    _require_live_session(ctx)
+    ctx.role = _require_live_session(ctx)
+    _refuse_viewer_writes(ctx, request)
 
     from app.middleware.rate_limit import rate_limiter
 
@@ -72,9 +97,9 @@ def get_tenant_context(request: Request) -> TenantContext:
     return ctx
 
 
-def _require_live_session(ctx: TenantContext) -> None:
+def _require_live_session(ctx: TenantContext) -> str:
     """Re-check a cookie session against the database so that disabling, suspending or removing a user
-    from the tenant takes effect at once rather than when the 4-hour JWT expires."""
+    from the tenant takes effect at once rather than when the 4-hour JWT expires. Returns the membership role."""
     from app.models.tenant import Tenant, TenantMembership
     from app.models.user import User
 
@@ -86,10 +111,11 @@ def _require_live_session(ctx: TenantContext) -> None:
         tenant = db.get(Tenant, ctx.tenant_id)
         if not tenant or not tenant.is_active or tenant.schema_name != ctx.tenant_schema:
             raise HTTPException(status_code=401, detail="Invalid token")
-        member = db.execute(select(TenantMembership.id).where(
+        member = db.execute(select(TenantMembership.role).where(
             TenantMembership.user_id == user.id, TenantMembership.tenant_id == tenant.id)).first()
         if member is None:
             raise HTTPException(status_code=403, detail="Not a member of this tenant")
+        return member[0] or "owner"
     finally:
         db.close()
 
@@ -129,15 +155,19 @@ def _resolve_api_key(key: str, request: Request | None = None) -> TenantContext:
         if not user.is_active or getattr(user, "status", "active") != "active":
             raise HTTPException(status_code=401, detail="User is not active")
         from app.models.tenant import TenantMembership
-        if db.execute(select(TenantMembership.id).where(
-                TenantMembership.user_id == user.id, TenantMembership.tenant_id == tenant.id)).first() is None:
+        member = db.execute(select(TenantMembership.role).where(
+            TenantMembership.user_id == user.id, TenantMembership.tenant_id == tenant.id)).first()
+        if member is None:
             raise HTTPException(status_code=401, detail="Invalid API key")
+        role = member[0] or "owner"
 
         # Update last_used
         api_key.last_used = datetime.now(timezone.utc)
         db.commit()
 
         permissions = api_key.permissions if api_key.permissions in PERMISSION_ORDER else "read"
+        if role == "viewer":  # a viewer's key can never do more than its owner
+            permissions = "read"
         return TenantContext(
             user_id=user.id,
             email=user.email,
@@ -145,6 +175,7 @@ def _resolve_api_key(key: str, request: Request | None = None) -> TenantContext:
             tenant_schema=tenant.schema_name,
             auth_method="api_key",
             permissions=permissions,
+            role=role,
         )
     finally:
         db.close()

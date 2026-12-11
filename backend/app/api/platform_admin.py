@@ -6,7 +6,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.dependencies import TenantContext, require_admin
+from app.dependencies import TenantContext, require_admin, viewer_allowed
 from app.models.api_key import ApiKey
 from app.models.db_credential import DbCredential
 from app.models.tenant import Tenant, TenantMembership
@@ -118,6 +118,7 @@ def get_user_detail(
 
 
 @router.post("/users/{user_id}/approve")
+@viewer_allowed  # platform route, gated by require_admin; not a write to the viewed tenant
 def approve_user(
     user_id: int,
     _admin: TenantContext = Depends(require_admin),
@@ -178,6 +179,7 @@ def approve_user(
 
 
 @router.put("/users/{user_id}")
+@viewer_allowed  # platform route, gated by require_admin; not a write to the viewed tenant
 def update_user(
     user_id: int,
     body: UserUpdate,
@@ -255,6 +257,7 @@ def list_tenants(
 
 
 @router.put("/tenants/{tenant_id}")
+@viewer_allowed  # platform route, gated by require_admin; not a write to the viewed tenant
 def update_tenant(
     tenant_id: int,
     body: TenantUpdate,
@@ -369,6 +372,7 @@ def platform_stats(
 
 
 @router.post("/users/{user_id}/tenants/{tenant_id}")
+@viewer_allowed  # platform route, gated by require_admin; not a write to the viewed tenant
 def add_user_to_tenant(
     user_id: int,
     tenant_id: int,
@@ -399,6 +403,7 @@ def add_user_to_tenant(
 
 
 @router.delete("/users/{user_id}/tenants/{tenant_id}")
+@viewer_allowed  # platform route, gated by require_admin; not a write to the viewed tenant
 def remove_user_from_tenant(
     user_id: int,
     tenant_id: int,

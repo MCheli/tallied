@@ -4,7 +4,7 @@
 // modules, so chunk-ordering bugs (circular chunks, "x is not a function" at load)
 // only show up here. Run: make build-smoke   (builds first) or node scripts/build_smoke.mjs
 import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,6 +25,10 @@ const PORT = await new Promise((resolve, reject) => {
   srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)) })
 })
 const ROUTES = ['/', '/login']
+// The Content-Security-Policy the backend sends (backend/app/content_security_policy.txt): every page below is
+// served with it, and any violation fails the gate, so a bundle change that needs a looser policy shows up here.
+const CSP = readFileSync(path.resolve(root, '..', 'backend', 'app', 'content_security_policy.txt'), 'utf8')
+  .split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).join('; ')
 
 // Hard stop: a hung browser or server must fail the gate, never hang CI.
 const watchdog = setTimeout(() => { console.error('build-smoke: timed out after 120s'); stopPreview(); process.exit(1) }, 120000)
@@ -57,13 +61,28 @@ try {
     const page = await browser.newPage()
     const errors = []
     page.on('pageerror', e => errors.push(`uncaught: ${e.message}`))
-    page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource|net::ERR|fetch/i.test(m.text())) errors.push(`console.error: ${m.text().slice(0, 200)}`) })
+    page.on('console', m => {
+      const text = m.text()
+      if (/Content Security Policy/i.test(text)) errors.push(`CSP: ${text.slice(0, 200)}`)
+      else if (m.type() === 'error' && !/Failed to load resource|net::ERR|fetch/i.test(text)) errors.push(`console.error: ${text.slice(0, 200)}`)
+    })
+    await page.addInitScript(() => {
+      window.__csp = []
+      document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`))
+    })
+    await page.route('**/*', async r => {
+      if (r.request().resourceType() !== 'document') return r.continue()
+      const res = await r.fetch()
+      await r.fulfill({ response: res, headers: { ...res.headers(), 'content-security-policy': CSP } })
+    })
     await page.goto(`http://localhost:${PORT}${route}`, { waitUntil: 'load', timeout: 20000 }).catch(e => errors.push(`navigation: ${e.message}`))
     await page.waitForTimeout(1500)
     const rendered = await page.evaluate(() => (document.querySelector('#app')?.innerHTML || '').trim().length > 0)
     if (!rendered) errors.push('#app rendered nothing')
+    const violations = await page.evaluate(() => window.__csp || [])
+    for (const v of violations) errors.push(`CSP violation: ${v}`)
     if (errors.length) failures.push(`${route}: ${errors.join(' | ')}`)
-    else console.log(`build-smoke: ${route} ok`)
+    else console.log(`build-smoke: ${route} ok (under the production CSP)`)
     await page.close()
   }
   // UPDATE-CHECK-001: a Home Screen app resumed after a deploy reloads into the new build, unless the user
