@@ -24,7 +24,7 @@ That cuts both ways. Choices can be specific to this household where it helps (M
 
 - **SimpleFIN** syncs bank and card accounts, balances and transactions on a schedule and on demand. It is the only live bank connection and the reference for any future provider.
 - **Document import** uses Claude to read W-2s, pay stubs, mortgage statements, 401(k) statements and E-Trade RSU exports, proposes changes, and writes nothing until the owner confirms them in the review step.
-- **Email receipts** forwarded to the household's receipt address become transactions, attributed to a sender address the owner registered.
+- **Email receipts** forwarded to the household's receipt address become transactions, attributed to a sender address the owner registered and verified (an email from it carrying a one-time code).
 - **Manual entry** covers everything else: accounts, W-2 fields, vehicles, property valuations, plan assumptions, and a row editor on the Database page for corrections.
 - Removed in October 2026: Monarch (no API, reverse-engineered client behind bot protection, see `docs/research/monarch-postmortem.md`) and Plaid (never configured; its transactions were filtered out of every view). Either can return later as a provider behind the provider interface.
 

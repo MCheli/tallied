@@ -1,7 +1,7 @@
 """Older 401(k) statements never overwrite newer data (UND-401K-001); forecast-year RSU rule (PLAN-002);
 receipts are queued and processed after the webhook response (FEED-003)."""
 import json
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -91,7 +91,8 @@ def test_inbound_receipt_is_queued_then_processed(client, db_session, monkeypatc
     from app.models.transaction import Transaction
 
     db_session.add(Tenant(id=3, slug="t3", display_name="T", schema_name="tenant_claudius", is_active=True))
-    db_session.add(EmailForwardingAddress(user_id=1, tenant_id=3, email="me@home.test", is_active=True))
+    db_session.add(EmailForwardingAddress(user_id=1, tenant_id=3, email="me@home.test", is_active=True,
+                                          verified_at=datetime.now()))
     db_session.commit()
 
     @contextmanager

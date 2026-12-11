@@ -23,13 +23,34 @@ MAX_BODY_CHARS = 20000
 
 
 def resolve_forwarding_email(forwarded_by: str, db: Session) -> EmailForwardingAddress | None:
-    """Look up a forwarding email address to find the user/tenant."""
+    """Look up a verified, active forwarding address to find the user/tenant.
+
+    Unverified rows never route a receipt: registering an address proves nothing until an email from it
+    has carried its one-time code (email_forwarding_service.verify_from_inbound).
+    """
     return db.execute(
         select(EmailForwardingAddress).where(
             EmailForwardingAddress.email == forwarded_by.lower().strip(),
             EmailForwardingAddress.is_active.is_(True),
+            EmailForwardingAddress.verified_at.is_not(None),
         )
     ).scalar_one_or_none()
+
+
+def store_receipt(db: Session, *, from_email: str, forwarded_by: str, subject: str, text: str,
+                  html: str | None) -> EmailReceipt:
+    """Store an inbound receipt as status=received in the current tenant session; parsing happens later."""
+    receipt = EmailReceipt(
+        from_email=from_email,
+        forwarded_by=forwarded_by,
+        subject=subject,
+        body_text=text,
+        body_html=html,
+        status="received",
+    )
+    db.add(receipt)
+    db.commit()
+    return receipt
 
 
 def parse_receipt_with_ai(subject: str, body: str, from_email: str) -> dict:

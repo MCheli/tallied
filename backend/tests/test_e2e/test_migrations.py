@@ -70,3 +70,48 @@ def test_alembic_upgrade_head_builds_an_empty_database(scratch_database, monkeyp
             assert n >= 20
     finally:
         engine.dispose()
+
+
+def test_0009_carries_existing_forwarding_addresses_over_as_verified_and_downgrades(scratch_database, monkeypatch):
+    """0009fwdverify adds the verification columns; rows registered before it keep routing (verified_at set)."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "database_url", scratch_database)
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    command.upgrade(cfg, "0008syncwarn")
+
+    engine = create_engine(scratch_database)
+    cols = ("verification_code_hash", "verification_expires_at", "verified_at")
+
+    def columns(conn):
+        return {r[0] for r in conn.execute(text(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'email_forwarding_addresses'"))}
+
+    try:
+        with engine.begin() as conn:
+            # 0001platform builds tables from today's model; put the table back in its pre-0009 shape
+            for c in cols:
+                conn.execute(text(f"ALTER TABLE email_forwarding_addresses DROP COLUMN {c}"))
+            conn.execute(text("INSERT INTO users (email, password_hash, display_name, auth_provider, is_admin, is_active, status) "
+                              "VALUES ('claudius@tallied.dev', '', 'Claudius', 'local', false, true, 'active')"))
+            conn.execute(text("INSERT INTO tenants (slug, display_name, schema_name, is_active) "
+                              "VALUES ('claudius', 'Banks', 'tenant_claudius', true)"))
+            conn.execute(text("INSERT INTO email_forwarding_addresses (user_id, tenant_id, email, is_active, created_at) "
+                              "SELECT u.id, t.id, 'claudius@example.test', true, '2026-01-02 03:04:05' FROM users u, tenants t"))
+
+        command.upgrade(cfg, "head")
+        with engine.connect() as conn:
+            assert set(cols) <= columns(conn)
+            verified_at, code = conn.execute(text(
+                "SELECT verified_at, verification_code_hash FROM email_forwarding_addresses")).one()
+            assert str(verified_at) == "2026-01-02 03:04:05" and code is None
+
+        command.downgrade(cfg, "0008syncwarn")
+        with engine.connect() as conn:
+            assert not set(cols) & columns(conn)
+            assert conn.execute(text("SELECT count(*) FROM email_forwarding_addresses")).scalar() == 1
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()
