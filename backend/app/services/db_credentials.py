@@ -1,5 +1,6 @@
 """Service for managing Postgres roles for tenant direct access."""
 import logging
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -104,6 +105,15 @@ class RevokeFailed(Exception):
     """The Postgres role could not be dropped; it still exists and can still log in."""
 
 
+_PLAIN_IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+
+
+def _plain_identifier(name: str) -> str:
+    if not _PLAIN_IDENTIFIER.fullmatch(name):
+        raise ValueError(f"Not a plain Postgres identifier: {name!r}")
+    return name
+
+
 def revoke_db_credential(username: str, tenant_schema: str) -> None:
     """Drop a Postgres role, revoking all access. A role that is already gone counts as revoked.
 
@@ -112,21 +122,26 @@ def revoke_db_credential(username: str, tenant_schema: str) -> None:
     role, which the app's CREATEROLE (non-superuser) login does not have.
     Raises on any failure, so callers only mark the credential inactive once the role is really gone.
     """
-    if not tenant_schema.replace("_", "").isalnum():
-        raise ValueError(f"Invalid tenant schema {tenant_schema!r}")
+    # Identifiers cannot be bound parameters. Both come from the server (the stored tld_* name this module
+    # generated, the tenant's schema_name), never from a request, and must be plain lowercase identifiers.
+    schema, role = _plain_identifier(tenant_schema), _plain_identifier(username)
     with engine.connect() as conn:
-        exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :u"), {"u": username}).first()
+        exists = conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :u"), {"u": role}).first()
         if exists is None:
-            logger.info("Database credential %s: role already gone", username)
+            logger.info("Database credential %s: role already gone", role)
             return
         schema_exists = conn.execute(
-            text("SELECT 1 FROM pg_namespace WHERE nspname = :s"), {"s": tenant_schema}).first()
+            text("SELECT 1 FROM pg_namespace WHERE nspname = :s"), {"s": schema}).first()
+        statements = []
         if schema_exists is not None:
-            conn.execute(text(
-                f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{tenant_schema}" REVOKE ALL ON TABLES FROM "{username}"'))
-            conn.execute(text(f'REVOKE ALL ON ALL TABLES IN SCHEMA "{tenant_schema}" FROM "{username}"'))
-            conn.execute(text(f'REVOKE ALL ON SCHEMA "{tenant_schema}" FROM "{username}"'))
-        conn.execute(text(f'DROP ROLE "{username}"'))
+            statements += [
+                f'ALTER DEFAULT PRIVILEGES IN SCHEMA "{schema}" REVOKE ALL ON TABLES FROM "{role}"',
+                f'REVOKE ALL ON ALL TABLES IN SCHEMA "{schema}" FROM "{role}"',
+                f'REVOKE ALL ON SCHEMA "{schema}" FROM "{role}"',
+            ]
+        statements.append(f'DROP ROLE "{role}"')
+        for sql in statements:  # Semgrep false positive: only the two identifiers validated above are interpolated.
+            conn.execute(text(sql))  # nosemgrep: python.sqlalchemy.security.audit.avoid-sqlalchemy-text.avoid-sqlalchemy-text
         conn.commit()
     logger.info(f"Revoked database credential: {username}")
 
