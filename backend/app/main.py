@@ -318,14 +318,15 @@ def health():
 from fastapi.responses import HTMLResponse
 
 # The Scalar reference page alone loads its pinned, SRI-checked bundle from jsdelivr, and Scalar injects its own
-# styles and fonts. Its "try it" client only calls this origin.
+# styles and fonts and calls eval (seen in a real browser, 2026-12-11), so this page alone allows 'unsafe-eval'.
+# Its "try it" client only calls this origin. Cloudflare's analytics beacon is allowed as on every page.
 SCALAR_CSP = "; ".join([
     "default-src 'self'",
-    "script-src 'self' https://cdn.jsdelivr.net",
+    "script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net https://static.cloudflareinsights.com",
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self' data: https://fonts.scalar.com",
-    "connect-src 'self'",
+    "connect-src 'self' https://cloudflareinsights.com",
     "frame-ancestors 'self'",
     "object-src 'none'",
     "base-uri 'self'",
