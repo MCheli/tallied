@@ -14,8 +14,6 @@ Rows registered before this revision: see CARRY_OVER_AS_VERIFIED.
 """
 from collections.abc import Sequence
 
-import sqlalchemy as sa
-
 from alembic import op
 
 revision: str = "0009fwdverify"
@@ -32,24 +30,21 @@ depends_on: str | Sequence[str] | None = None
 # rather than editing this one.)
 CARRY_OVER_AS_VERIFIED = True
 
-TABLE = "public.email_forwarding_addresses"
-
 
 def upgrade() -> None:
-    conn = op.get_bind()
-    conn.execute(sa.text(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS verification_code_hash VARCHAR(64)"))
-    conn.execute(sa.text(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS verification_expires_at TIMESTAMP WITHOUT TIME ZONE"))
-    conn.execute(sa.text(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS verified_at TIMESTAMP WITHOUT TIME ZONE"))
+    # Literal statements only: nothing here is built from input.
+    op.execute("ALTER TABLE public.email_forwarding_addresses ADD COLUMN IF NOT EXISTS verification_code_hash VARCHAR(64)")
+    op.execute("ALTER TABLE public.email_forwarding_addresses ADD COLUMN IF NOT EXISTS verification_expires_at TIMESTAMP WITHOUT TIME ZONE")
+    op.execute("ALTER TABLE public.email_forwarding_addresses ADD COLUMN IF NOT EXISTS verified_at TIMESTAMP WITHOUT TIME ZONE")
     if CARRY_OVER_AS_VERIFIED:
-        conn.execute(sa.text(
-            f"UPDATE {TABLE} SET verified_at = COALESCE(created_at, (now() AT TIME ZONE 'utc')) "
+        op.execute(
+            "UPDATE public.email_forwarding_addresses SET verified_at = COALESCE(created_at, (now() AT TIME ZONE 'utc')) "
             "WHERE verified_at IS NULL AND verification_code_hash IS NULL"
-        ))
+        )
 
 
 def downgrade() -> None:
-    conn = op.get_bind()
     # Rows are kept: after a downgrade every row routes again, which is the pre-0009 behaviour.
-    conn.execute(sa.text(f"ALTER TABLE {TABLE} DROP COLUMN IF EXISTS verified_at"))
-    conn.execute(sa.text(f"ALTER TABLE {TABLE} DROP COLUMN IF EXISTS verification_expires_at"))
-    conn.execute(sa.text(f"ALTER TABLE {TABLE} DROP COLUMN IF EXISTS verification_code_hash"))
+    op.execute("ALTER TABLE public.email_forwarding_addresses DROP COLUMN IF EXISTS verified_at")
+    op.execute("ALTER TABLE public.email_forwarding_addresses DROP COLUMN IF EXISTS verification_expires_at")
+    op.execute("ALTER TABLE public.email_forwarding_addresses DROP COLUMN IF EXISTS verification_code_hash")
