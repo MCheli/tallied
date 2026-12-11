@@ -1,13 +1,15 @@
 # Content-Security-Policy for the app (SPA shell, assets and API). One directive per line; '#' lines are comments.
 # Read by app/main.py (sent on every response) and by scripts/build_smoke.mjs (applied to the production
-# bundle in a real browser, which fails on any violation). Scripts only from this origin, no eval, no inline script.
+# bundle in a real browser, which fails on any violation). No eval, no inline script.
 # style-src keeps 'unsafe-inline': ECharts tooltips and Vue :style bindings write inline style attributes.
+# Cloudflare's edge injects its Web Analytics beacon (static.cloudflareinsights.com, reporting to
+# cloudflareinsights.com) into every page; it is the only script allowed from elsewhere.
 default-src 'self'
-script-src 'self'
+script-src 'self' https://static.cloudflareinsights.com
 style-src 'self' 'unsafe-inline'
 img-src 'self' data: blob:
 font-src 'self' data:
-connect-src 'self'
+connect-src 'self' https://cloudflareinsights.com
 manifest-src 'self'
 worker-src 'self'
 frame-src 'self'

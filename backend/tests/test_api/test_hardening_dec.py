@@ -371,13 +371,16 @@ def test_every_response_carries_the_strict_csp(client):
         csp = client.get(url).headers["Content-Security-Policy"]
         assert csp == CONTENT_SECURITY_POLICY
     directives = dict(d.split(" ", 1) for d in CONTENT_SECURITY_POLICY.split("; "))
-    assert directives["script-src"] == "'self'"  # no inline script, no eval, no CDN
+    # No inline script, no eval; the only outside script is the beacon Cloudflare's edge injects.
+    assert directives["script-src"] == "'self' https://static.cloudflareinsights.com"
     assert directives["object-src"] == "'none'" and directives["frame-ancestors"] == "'self'"
-    assert directives["default-src"] == "'self'" and directives["connect-src"] == "'self'"
+    assert directives["default-src"] == "'self'"
+    assert directives["connect-src"] == "'self' https://cloudflareinsights.com"
 
 
 def test_scalar_page_gets_its_own_policy_for_the_pinned_cdn_bundle(client):
     res = client.get("/api/v1/scalar")
     csp = res.headers["Content-Security-Policy"]
-    assert "script-src 'self' https://cdn.jsdelivr.net" in csp and "unsafe-eval" not in csp
+    assert "script-src 'self' 'unsafe-eval' https://cdn.jsdelivr.net https://static.cloudflareinsights.com" in csp
+    assert "unsafe-eval" not in CONTENT_SECURITY_POLICY  # eval stays confined to the docs page
     assert 'src="https://cdn.jsdelivr.net/npm/@scalar/api-reference@' in res.text and "integrity=" in res.text
