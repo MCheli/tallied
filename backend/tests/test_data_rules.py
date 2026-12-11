@@ -176,7 +176,11 @@ def test_seed_months_ago_helper():
     delta_months = (date.today().year - d.year) * 12 + (date.today().month - d.month)
     assert delta_months == 14
     source = (pathlib.Path(__file__).resolve().parents[2] / "scripts" / "seed_test_data.py").read_text()
-    assert "Roberts" not in source and "Ashland" not in source  # the persona's address only
+    # The persona's address only: every street address in the seed is 456 Oak Street, Springfield.
+    import re
+    streets = re.findall(r"\b\d+ [A-Z][a-z]+ (?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Drive|Dr|Way|Court|Ct)\b", source)
+    assert streets and set(streets) == {"456 Oak Street"}
+    assert "Springfield" in source
 
 
 def test_price_cache_keeps_seed_rows(db_session, monkeypatch):
