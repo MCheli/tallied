@@ -19,8 +19,9 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # Stage 1: Build frontend
 # ═══════════════════════════════════════════════════════════════════════════════
-# Exact patch pins: Node 20 is EOL; 24.23.0 matches .nvmrc (CI) and carries the 2026-11-11 security fixes (HTTP/2, TLS, mTLS).
-FROM node:24.23.0-alpine3.24 AS frontend-builder
+# Exact patch pin plus digest: 24.24.0 matches .nvmrc (CI) and is the 2026-12-07 Node security release.
+# Dependabot (docker) moves the tag and the digest together.
+FROM node:24.24.0-alpine3.24@sha256:0a86784c21bbebb1d901d01fcfb06659da580c0d7e81a712d93e4fa2fb3a89f0 AS frontend-builder
 
 WORKDIR /build
 # pnpm at the version in frontend/package.json "packageManager"; this stage is thrown away, so pnpm never reaches the runtime image.
