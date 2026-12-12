@@ -224,12 +224,13 @@ def capped_sql(sql: str) -> str:
     return f"SELECT * FROM (\n{sql}\n) AS runner_result LIMIT {MAX_ROWS}"
 
 
-def _execute(conn: Connection, sql: str) -> dict:
-    result = conn.execute(text(capped_sql(sql)))
+def _execute(conn: Connection, sql: str, shown: str) -> dict:
+    """Run `sql` (already capped) and report `shown`, the query as the page sent it."""
+    result = conn.execute(text(sql))
     columns = list(result.keys())
     rows = [dict(zip(columns, row)) for row in result.fetchmany(MAX_ROWS)]
     result.close()
-    return {"columns": columns, "rows": rows, "row_count": len(rows), "query": sql}
+    return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
 
 
 def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> dict:
@@ -239,7 +240,7 @@ def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> 
     if db.get_bind().dialect.name != "postgresql":
         # SQLite unit tests: no roles to log in as; the validation above is what is under test.
         try:
-            return _execute(db.connection(), sql)
+            return _execute(db.connection(), capped_sql(sql), sql)
         finally:
             db.rollback()
 
@@ -255,6 +256,6 @@ def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> 
         conn.execute(identifier_sql("SET LOCAL statement_timeout = {ms}", ms=STATEMENT_TIMEOUT_MS))
         conn.execute(identifier_sql("SET LOCAL search_path TO {schema}", schema=schema))
         try:
-            return _execute(conn, sql)
+            return _execute(conn, capped_sql(sql), sql)
         finally:
             conn.rollback()
