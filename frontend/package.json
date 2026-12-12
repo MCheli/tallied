@@ -16,7 +16,7 @@
     "lint": "eslint src tests --max-warnings 0"
   },
   "dependencies": {
-    "@lucide/vue": "^1.89.0",
+    "@lucide/vue": "^1.14.0",
     "@tailwindcss/vite": "^4.2.1",
     "dompurify": "^3.5.1",
     "echarts": "^6.0.0",
