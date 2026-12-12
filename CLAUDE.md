@@ -46,7 +46,7 @@ make ledger-check  # validate the requirements ledger
 make pre-commit    # lint + test + typecheck + test-frontend + build-smoke + ledger-check (same as CI)
 ```
 
-Tooling: uv for Python (`backend/pyproject.toml` + `backend/uv.lock`, Python 3.13.18 from `.python-version`; `uv add`/`uv lock`, never pip), pnpm for Node (Node 24.23.0 from `.nvmrc`; `frontend/` and `workers/*` each have their own `pnpm-lock.yaml`; never npm/npx). Backend venv: `backend/.venv` (`uv run <cmd>` from `backend/`). Env: `backend/.env` (prefix `FINANCE_`; see `backend/app/config.py`). Dev login: `claudius@tallied.dev` / `demo123` with `FINANCE_DEV_MODE=true`. API at `/api/v1`, reference at `/api/v1/scalar`.
+Tooling: uv for Python (`backend/pyproject.toml` + `backend/uv.lock`, Python 3.13.18 from `.python-version`; `uv add`/`uv lock`, never pip), pnpm for Node (Node 24.24.0 from `.nvmrc`; `frontend/` and `workers/*` each have their own `pnpm-lock.yaml`; never npm/npx). Backend venv: `backend/.venv` (`uv run <cmd>` from `backend/`). Env: `backend/.env` (prefix `FINANCE_`; see `backend/app/config.py`). Dev login: `claudius@tallied.dev` / `demo123` with `FINANCE_DEV_MODE=true`. API at `/api/v1`, reference at `/api/v1/scalar`.
 
 ## Layout
 

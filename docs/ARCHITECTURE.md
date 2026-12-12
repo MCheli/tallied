@@ -5,7 +5,7 @@ How the code is put together and the rules that keep it that way. What the produ
 ## Stack
 
 - **Backend** `backend/`: FastAPI, SQLAlchemy 2.0 (`Mapped` / `mapped_column`), Alembic, Pydantic v2, psycopg2, numpy (the planning engine, `engine/retirement_sim.py`). Python 3.13.18 (`.python-version`, the image and CI); dependencies and their ranges are in `backend/pyproject.toml` (test and lint tools in its `dev` group), exact versions in `backend/uv.lock`, managed with uv (`make setup` runs `uv sync --frozen` into `backend/.venv`; the image installs the lock without the dev group).
-- **Frontend** `frontend/`: Vue 3 `<script setup lang="ts">`, Vite, Tailwind v4 (`dark:` variants), ECharts via `vue-echarts`, Pinia, Vue Router. Node 24.23.0 (`.nvmrc`, the image and CI) and pnpm (version in each `package.json` `packageManager`); `frontend/` and the two `workers/` are separate pnpm projects, each with its own `pnpm-lock.yaml` and an `.npmrc` that keeps peer-dependency conflicts as warnings (npm needed `--legacy-peer-deps`).
+- **Frontend** `frontend/`: Vue 3 `<script setup lang="ts">`, Vite, Tailwind v4 (`dark:` variants), ECharts via `vue-echarts`, Pinia, Vue Router. Node 24.24.0 (`.nvmrc`, the image and CI) and pnpm (version in each `package.json` `packageManager`); `frontend/` and the two `workers/` are separate pnpm projects, each with its own `pnpm-lock.yaml` and an `.npmrc` that keeps peer-dependency conflicts as warnings (npm needed `--legacy-peer-deps`).
 - **Database**: PostgreSQL 16, one schema per tenant plus `public` for platform tables. Tests use SQLite in memory.
 - **AI**: Anthropic Claude for document parsing, receipt parsing and asset valuation, through `backend/app/ai/` (one client, one place to pick models).
 - **Runtime**: one Docker image (`Dockerfile`) that serves the built SPA and the API with gunicorn; `backend/entrypoint.sh` runs `alembic upgrade head` first. The sync scheduler runs in the web process unless `APP_ROLE=web|scheduler` splits it out (`backend/app/scheduler/__main__.py`).
@@ -147,7 +147,7 @@ AI paths are tested with recorded responses, never with live calls in CI. `fixtu
 
 - Secrets only in environment variables (`backend/.env` locally, the server's env in production). Never in code, fixtures or docs.
 - Provider credentials (SimpleFIN access URL, anything similar) are encrypted at rest with `FINANCE_CREDENTIAL_KEY`.
-- Inbound webhooks (email receipts) verify a shared secret with a constant-time compare and identify the tenant from something the sender cannot forge: the SMTP envelope sender, accepted by the email worker only when Cloudflare recorded SPF or DKIM pass for it (`workers/email-receipt/src/auth.ts`).
+- Inbound webhooks (email receipts) verify a shared secret with a constant-time compare and identify the tenant from something the sender cannot forge: the SMTP envelope sender, accepted by the email worker only when Cloudflare recorded SPF pass for it, or DKIM pass for its domain on a message whose `From:` is that same address (`workers/email-receipt/src/auth.ts`).
 - Outbound requests to user-supplied URLs (webhooks) refuse private and link-local addresses.
 - Dev mode refuses to start against a non-local database. Production refuses to start with default secrets.
 - Rate limiting covers login and every authenticated route, not only API keys.

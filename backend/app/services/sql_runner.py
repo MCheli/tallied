@@ -11,6 +11,7 @@ Isolation is enforced by Postgres, not by parsing:
 - `search_path` is set to the tenant schema alone for the transaction (and as the
   role's default);
 - the transaction is READ ONLY and has a statement timeout (both also role defaults);
+- the query runs as a subquery under the runner's own LIMIT (MAX_ROWS), whatever LIMIT it carries;
 - queries may not call functions that change settings or run SQL passed as a string,
   nor use Unicode-escaped identifiers (defence in depth).
 
@@ -214,11 +215,22 @@ def _retire_legacy_shared_role(conn: Connection) -> None:
                        LEGACY_SHARED_ROLE, LEGACY_SHARED_ROLE, LEGACY_SHARED_ROLE, exc_info=True)
 
 
-def _execute(conn: Connection, sql: str) -> dict:
+def capped_sql(sql: str) -> str:
+    """`sql` as a subquery under the runner's own LIMIT, so the database returns at most MAX_ROWS rows
+    whatever the query's own LIMIT says. The newlines keep a trailing `--` comment from swallowing the
+    wrapper. EXPLAIN is not a query expression and returns a plan, so it runs as written."""
+    if sql.split(None, 1)[0].upper() == "EXPLAIN":
+        return sql
+    return f"SELECT * FROM (\n{sql}\n) AS runner_result LIMIT {MAX_ROWS}"
+
+
+def _execute(conn: Connection, sql: str, shown: str) -> dict:
+    """Run `sql` (already capped) and report `shown`, the query as the page sent it."""
     result = conn.execute(text(sql))
     columns = list(result.keys())
-    rows = [dict(zip(columns, row)) for row in result.fetchall()]
-    return {"columns": columns, "rows": rows, "row_count": len(rows), "query": sql}
+    rows = [dict(zip(columns, row)) for row in result.fetchmany(MAX_ROWS)]
+    result.close()
+    return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
 
 
 def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> dict:
@@ -228,7 +240,7 @@ def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> 
     if db.get_bind().dialect.name != "postgresql":
         # SQLite unit tests: no roles to log in as; the validation above is what is under test.
         try:
-            return _execute(db.connection(), sql)
+            return _execute(db.connection(), capped_sql(sql), sql)
         finally:
             db.rollback()
 
@@ -244,6 +256,6 @@ def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> 
         conn.execute(identifier_sql("SET LOCAL statement_timeout = {ms}", ms=STATEMENT_TIMEOUT_MS))
         conn.execute(identifier_sql("SET LOCAL search_path TO {schema}", schema=schema))
         try:
-            return _execute(conn, sql)
+            return _execute(conn, capped_sql(sql), sql)
         finally:
             conn.rollback()

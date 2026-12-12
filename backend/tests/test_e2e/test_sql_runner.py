@@ -36,6 +36,21 @@ class TestSqlRunnerIsolation:
         resp = _run(client, "WITH x AS (SELECT nextval('accounts_id_seq')) SELECT 1")
         assert resp.status_code == 400
 
+    @pytest.mark.parametrize("sql", [
+        "SELECT g FROM generate_series(1, 5000) g LIMIT 5000",
+        "SELECT g FROM generate_series(1, 5000) g -- limit",
+        "WITH s AS (SELECT generate_series(1, 5000) AS g) SELECT g, g FROM s ORDER BY g LIMIT 4000",
+    ])
+    def test_row_cap_holds_whatever_the_query_says(self, client, seed_test_data, sql):
+        resp = _run(client, sql)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["row_count"] == 1000
+        assert resp.json()["rows"][0]["g"] == 1
+
+    def test_explain_still_runs(self, client, seed_test_data):
+        resp = _run(client, "EXPLAIN SELECT count(*) FROM accounts")
+        assert resp.status_code == 200, resp.text
+
     def test_statement_timeout_applies(self, client, seed_test_data):
         resp = _run(client, "SELECT pg_sleep(8)")
         assert resp.status_code == 400
