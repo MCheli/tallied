@@ -10,7 +10,8 @@
  * sender itself*, as recorded by Cloudflare's own receiving server in an Authentication-Results or
  * ARC-Authentication-Results header:
  *   - spf=pass with smtp.mailfrom equal to the envelope sender (or its domain), or
- *   - dkim=pass with header.d equal to the envelope sender's domain (or a parent of it).
+ *   - dkim=pass with header.d equal to the envelope sender's domain (or a parent of it), and the
+ *     message's single From: address equal to the envelope sender.
  *
  * Only headers Cloudflare added count. A receiving server prepends its headers, so they sit above
  * its own Received: line; everything below that line came from the sender and may be forged
@@ -87,14 +88,33 @@ function domainOf(address: string): string {
   return address.slice(address.lastIndexOf("@") + 1);
 }
 
-function matches(result: ResInfo, sender: string): "spf" | "dkim" | null {
+/**
+ * The single address of the message's From: header, lowercased, or "" when there is not exactly one
+ * From: header holding exactly one plain address (several headers, an address list, a group or
+ * anything unparseable all give "", so the DKIM path fails closed).
+ */
+export function headerFromAddress(fields: Array<[string, string]>): string {
+  const froms = fields.filter(([name]) => name === "from");
+  if (froms.length !== 1) return "";
+  // Display names may hold anything, quoted or in comments; only what is left can be the address.
+  const value = stripComments(froms[0][1].replace(/"(?:[^"\\]|\\.)*"/g, "")).trim();
+  const angled = value.match(/<[^<>]*>/g);
+  if (angled && angled.length !== 1) return "";
+  const address = (angled ? angled[0].slice(1, -1) : value).trim().toLowerCase();
+  return /^[^\s<>,;:@"()]+@[^\s<>,;:@"()]+$/.test(address) ? address : "";
+}
+
+function matches(result: ResInfo, sender: string, headerFrom: string): "spf" | "dkim" | null {
   if (result.result !== "pass") return null;
   const domain = domainOf(sender);
   if (result.method === "spf") {
     const mailfrom = result.props["smtp.mailfrom"] || "";
     if (mailfrom === sender || mailfrom === domain) return "spf";
   }
-  if (result.method === "dkim") {
+  // A DKIM signature speaks for the signing domain's own account that wrote the message (its From:),
+  // not for whatever envelope sender the message is later delivered with. So it only counts when the
+  // From: address is the envelope sender itself.
+  if (result.method === "dkim" && headerFrom === sender) {
     const d = result.props["header.d"] || "";
     if (d && (domain === d || domain.endsWith("." + d))) return "dkim";
   }
@@ -114,6 +134,7 @@ export function senderIsAuthenticated(
   const boundary = fields.findIndex(([name]) => name === "received");
   if (boundary === -1) return { ok: false, reason: "no Received header" };
 
+  const headerFrom = headerFromAddress(fields);
   let sawTrusted = false;
   for (const [name, value] of fields.slice(0, boundary)) {
     const arc = name === "arc-authentication-results";
@@ -122,7 +143,7 @@ export function senderIsAuthenticated(
     if (!trusted.includes(authservId)) continue;
     sawTrusted = true;
     for (const result of results) {
-      const method = matches(result, sender);
+      const method = matches(result, sender, headerFrom);
       if (method) return { ok: true, method, reason: `${method}=pass for the sender` };
     }
   }

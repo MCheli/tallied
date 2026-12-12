@@ -11,6 +11,7 @@ Isolation is enforced by Postgres, not by parsing:
 - `search_path` is set to the tenant schema alone for the transaction (and as the
   role's default);
 - the transaction is READ ONLY and has a statement timeout (both also role defaults);
+- the query runs as a subquery under the runner's own LIMIT (MAX_ROWS), whatever LIMIT it carries;
 - queries may not call functions that change settings or run SQL passed as a string,
   nor use Unicode-escaped identifiers (defence in depth).
 
@@ -214,10 +215,20 @@ def _retire_legacy_shared_role(conn: Connection) -> None:
                        LEGACY_SHARED_ROLE, LEGACY_SHARED_ROLE, LEGACY_SHARED_ROLE, exc_info=True)
 
 
+def capped_sql(sql: str) -> str:
+    """`sql` as a subquery under the runner's own LIMIT, so the database returns at most MAX_ROWS rows
+    whatever the query's own LIMIT says. The newlines keep a trailing `--` comment from swallowing the
+    wrapper. EXPLAIN is not a query expression and returns a plan, so it runs as written."""
+    if sql.split(None, 1)[0].upper() == "EXPLAIN":
+        return sql
+    return f"SELECT * FROM (\n{sql}\n) AS runner_result LIMIT {MAX_ROWS}"
+
+
 def _execute(conn: Connection, sql: str) -> dict:
-    result = conn.execute(text(sql))
+    result = conn.execute(text(capped_sql(sql)))
     columns = list(result.keys())
-    rows = [dict(zip(columns, row)) for row in result.fetchall()]
+    rows = [dict(zip(columns, row)) for row in result.fetchmany(MAX_ROWS)]
+    result.close()
     return {"columns": columns, "rows": rows, "row_count": len(rows), "query": sql}
 
 

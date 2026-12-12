@@ -157,7 +157,7 @@ requirements:
       - "Registering an address another tenant already registered fails without revealing that fact."
       - "A registered address routes nothing until it is verified: registering (or 'Get a new code') issues a random one-time code, valid 7 days, of which only an HMAC is stored; an inbound email whose envelope sender is that address and whose subject carries the live code sets verified_at and clears the code. A wrong or expired code, or the code sent from any other address, verifies nothing; an unverified claim never blocks the real owner from registering (unit tests). Settings → Email Receipts shows each address as Pending or Verified, the code when issued with how to use it, and a way to get a new one (Vitest)."
       - "Rows registered before verification existed are carried over as verified by migration 0009fwdverify (CARRY_OVER_AS_VERIFIED); the upgrade and downgrade are tested on Postgres (e2e)."
-      - "The email worker imports nothing unless Cloudflare's receiving server recorded SPF pass for the envelope sender or DKIM pass for its domain; results headers below Cloudflare's own Received: line (sender-controlled) or from another authserv-id are ignored, and a message without them is rejected at SMTP time (node --test in workers/email-receipt, run in CI)."
+      - "The email worker imports nothing unless Cloudflare's receiving server recorded SPF pass for the envelope sender, or DKIM pass for its domain on a message whose single From: address is that sender; results headers below Cloudflare's own Received: line (sender-controlled) or from another authserv-id are ignored, and a message without them is rejected at SMTP time (node --test in workers/email-receipt, run in CI)."
     status: done
     evidence:
       - backend/tests/test_api/test_statements_and_forecast.py::test_inbound_receipt_is_queued_then_processed
@@ -167,6 +167,8 @@ requirements:
       - workers/email-receipt/test/auth.test.ts#forged results are ignored even when Cloudflare added none of that kind
       - workers/email-receipt/test/auth.test.ts#SPF pass for the envelope sender is accepted
       - workers/email-receipt/test/auth.test.ts#no pass at all is refused
+      - "workers/email-receipt/test/auth.test.ts#DKIM pass counts only when the From: address is the envelope sender"
+      - "workers/email-receipt/test/auth.test.ts#DKIM pass is refused when the message carries two From: headers"
       - workers/email-receipt/src/auth.ts
       - backend/tests/test_api/test_email_forwarding.py::test_registering_returns_a_one_time_code_and_stores_only_its_hash
       - backend/tests/test_api/test_email_forwarding.py::test_unverified_address_does_not_route_receipts
@@ -181,6 +183,7 @@ requirements:
       - frontend/tests/email-forwarding.spec.ts#shows each address with its status, and the one-time code right after registering
       - frontend/tests/email-forwarding.spec.ts#after a reload a pending address offers a new code instead of the hidden one
     notes:
+      - "2026-12-12: a DKIM pass now also needs the message's From: address to be the envelope sender (SPF is unchanged). Takes effect with the next `wrangler deploy` of workers/email-receipt."
       - "2026-12-11 (#233): addresses were first-come with no proof of ownership, so receipts routed to whoever registered an address first. The backend has no outbound mail, so ownership is proven inbound: a one-time code in the subject of an email sent from the address. Existing rows were carried over as verified; to require re-verification instead, see CARRY_OVER_AS_VERIFIED in alembic/versions/0009fwdverify_forwarding_address_verification.py."
       - "2026-12-04 (#194): the envelope sender was trusted as-is, and Email Routing only rejects mail failing the claimed domain's DMARC policy (many mailbox domains publish p=none), so a forged sender could be imported into that household. The worker now requires SPF or DKIM pass for that sender (src/auth.ts)."
       - "2026-10-29: DEC-4 'fix auth only'; SEC-2 and SEC-7."
@@ -675,8 +678,13 @@ requirements:
       - "Each tenant has its own runner role with SELECT on its schema only, so another tenant's tables are refused by Postgres even through query_to_xml, U&\"\" identifiers or set_config (e2e test)."
       - "Functions that change settings or run SQL from a string (set_config, query_to_xml, ts_stat, ts_rewrite, dblink) and U&\"\" identifiers are refused before the query runs (unit and e2e tests)."
       - "The query runs on its own connection logged in as the tenant's runner role (session_user and current_user are that role), which is a member of no role, has no superuser/CREATEROLE/CREATEDB/BYPASSRLS and a connection limit; SQL sent straight to that connection, past the validator (RESET ROLE, set_config, a public table, another tenant, an INSERT), is refused by Postgres or gains nothing (e2e tests). Its password is derived from FINANCE_SQL_RUNNER_SECRET, distinct per role (unit test)."
+      - "A query returns at most 1000 rows whatever LIMIT it carries: it runs as a subquery under the runner's own LIMIT (EXPLAIN runs as written), and the page still shows the query as typed (unit test on SQLite, e2e on Postgres)."
     status: done
     evidence:
+      - backend/tests/test_api/test_security.py::test_sql_runner_row_cap_holds_whatever_the_query_says
+      - backend/tests/test_api/test_security.py::test_sql_runner_explain_is_not_wrapped
+      - backend/tests/test_e2e/test_sql_runner.py::test_row_cap_holds_whatever_the_query_says
+      - backend/tests/test_e2e/test_sql_runner.py::test_explain_still_runs
       - backend/tests/test_e2e/test_sql_runner.py::test_the_page_runs_as_the_tenant_runner_login
       - backend/tests/test_e2e/test_sql_runner.py::test_runner_role_is_a_login_with_no_memberships
       - backend/tests/test_e2e/test_sql_runner.py::test_role_setup_works_for_a_createrole_app_role_that_is_not_superuser
@@ -691,6 +699,7 @@ requirements:
       - backend/tests/test_api/test_security.py::test_sql_runner_rejects_dangerous_text
       - backend/app/services/sql_runner.py
     notes:
+      - "2026-12-12: the 1000-row cap is applied by the runner around the query instead of by looking for LIMIT in its text."
       - "2026-10-29: SEC-1, confirmed: search_path includes public and the app role is a superuser."
       - "2026-10-29: queries run as tallied_sql_runner (NOLOGIN, no rights on public) with search_path = tenant only, READ ONLY, 5s statement timeout."
       - "2026-10-31: security sweep found the shared role kept SELECT on every tenant that had ever run a query, and the regex guard was bypassable. Now tallied_sql_runner_<schema> per tenant; the shared role is dropped on first use."

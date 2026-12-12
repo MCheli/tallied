@@ -2,16 +2,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseAuthResults, senderIsAuthenticated } from "../src/auth.ts";
+import { headerFromAddress, parseAuthResults, parseHeaders, senderIsAuthenticated } from "../src/auth.ts";
 
 const SENDER = "claudius@example.com";
 const BODY = "\r\n\r\nYour order of 2 items has shipped.\r\n";
 
-function message(cloudflareHeaders: string[], senderHeaders: string[] = []): string {
+function message(
+  cloudflareHeaders: string[],
+  senderHeaders: string[] = [],
+  from = "Claudius Banks <claudius@example.com>",
+): string {
   const received = "Received: from mail-a1.example.net (mail-a1.example.net [192.0.2.10])\r\n" +
     "\tby mx.cloudflare.net (Postfix) with ESMTPS id ABC123 for <receipts@tallied.dev>";
   const own = [
-    "From: Claudius Banks <claudius@example.com>",
+    `From: ${from}`,
     "To: receipts@tallied.dev",
     "Subject: Fwd: Your order",
     ...senderHeaders,
@@ -36,8 +40,46 @@ test("DKIM pass for the sender's domain in a folded ARC header is accepted", () 
 });
 
 test("DKIM pass for a parent domain counts (relaxed alignment)", () => {
-  const raw = message(["Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.com"]);
+  const raw = message(
+    ["Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.com"],
+    [],
+    "claudius@mail.example.com",
+  );
   assert.equal(senderIsAuthenticated(raw, "claudius@mail.example.com").ok, true);
+});
+
+const DKIM_ONLY = [
+  "Authentication-Results: mx.cloudflare.net; dkim=pass header.d=example.com; spf=fail smtp.mailfrom=claudius@example.com",
+];
+
+test("DKIM pass counts only when the From: address is the envelope sender", () => {
+  for (const from of [
+    "Someone Else <someone.else@example.com>",
+    '"claudius@example.com" <someone.else@example.com>',
+    "claudius@example.com (really) <someone.else@example.com>",
+    "claudius@example.com, someone.else@example.com",
+    "<claudius@example.com> <someone.else@example.com>",
+    "Receipts: claudius@example.com;",
+    "",
+  ]) {
+    const verdict = senderIsAuthenticated(message(DKIM_ONLY, [], from), SENDER);
+    assert.deepEqual(verdict, { ok: false, reason: "no SPF or DKIM pass for the sender" }, from);
+  }
+  assert.equal(senderIsAuthenticated(message(DKIM_ONLY, [], '"Banks, Claudius" <Claudius@Example.com>'), SENDER).ok, true);
+});
+
+test("DKIM pass is refused when the message carries two From: headers", () => {
+  const raw = message(DKIM_ONLY, ["From: someone.else@example.com"]);
+  assert.equal(senderIsAuthenticated(raw, SENDER).ok, false);
+});
+
+test("the From: address is read from one plain address only", () => {
+  const from = (value: string) => headerFromAddress(parseHeaders(`From: ${value}\r\nSubject: x\r\n\r\nbody`));
+  assert.equal(from("claudius@example.com"), "claudius@example.com");
+  assert.equal(from("=?UTF-8?Q?Claudius?= <Claudius@Example.com>"), "claudius@example.com");
+  assert.equal(from("Claudius (work) <claudius@example.com>"), "claudius@example.com");
+  assert.equal(from("claudius@example.com, other@example.com"), "");
+  assert.equal(from("Claudius"), "");
 });
 
 test("no pass at all is refused", () => {

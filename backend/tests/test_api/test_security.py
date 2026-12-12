@@ -166,6 +166,25 @@ def test_sql_runner_runs_select_on_sqlite(client, seeded_db):
     assert res.json()["rows"][0]["n"] == 2
 
 
+@pytest.mark.parametrize("tail", ["LIMIT 5000", "-- limit"])
+def test_sql_runner_row_cap_holds_whatever_the_query_says(client, seeded_db, tail):
+    from app.services.sql_runner import MAX_ROWS
+
+    sql = ("WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5000) "
+           f"SELECT n FROM c {tail}")
+    res = client.post("/api/v1/admin/query", json={"sql": sql, "limit": 10})
+    assert res.status_code == 200, res.text
+    assert res.json()["row_count"] == MAX_ROWS
+    assert res.json()["query"] == sql  # the page shows the query as written
+
+
+def test_sql_runner_explain_is_not_wrapped():
+    from app.services.sql_runner import capped_sql
+
+    assert capped_sql("EXPLAIN SELECT 1") == "EXPLAIN SELECT 1"
+    assert capped_sql("select 1 -- x").endswith("\n) AS runner_result LIMIT 1000")
+
+
 def test_login_is_rate_limited_per_ip(client):
     from app.middleware.rate_limit import login_limiter
 
