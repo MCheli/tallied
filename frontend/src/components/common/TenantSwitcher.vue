@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useAuthStore } from '../../stores/auth'
-import { Users } from 'lucide-vue-next'
+import { Users } from '@lucide/vue'
 
 withDefaults(defineProps<{ collapsed?: boolean }>(), { collapsed: false })
 
@@ -32,7 +32,7 @@ async function switchTo(tenantId: number) {
         collapsed ? 'justify-center px-0 py-2' : 'justify-between gap-2 px-2 py-1.5',
       ]"
     >
-      <Users v-if="collapsed" class="w-4 h-4 flex-shrink-0" />
+      <Users aria-hidden="true" v-if="collapsed" class="w-4 h-4 flex-shrink-0" />
       <template v-else>
         <span class="truncate">{{ auth.user.current_tenant?.display_name }}</span>
         <svg

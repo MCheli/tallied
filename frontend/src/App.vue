@@ -32,7 +32,7 @@ import {
   LogIn,
   CalendarDays,
   FlaskConical,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -172,7 +172,7 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
         aria-label="Open navigation menu"
         class="w-11 h-11 -ml-3 flex items-center justify-center rounded-lg text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
       >
-        <Menu class="w-5 h-5" />
+        <Menu aria-hidden="true" class="w-5 h-5" />
       </button>
       <h1 class="ml-3 text-lg font-bold tracking-tight text-gray-900 dark:text-white">Tallied</h1>
     </div>
@@ -211,7 +211,7 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
           aria-label="Close navigation menu"
           class="w-11 h-11 -mr-2 flex items-center justify-center rounded-lg text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
         >
-          <X class="w-5 h-5" />
+          <X aria-hidden="true" class="w-5 h-5" />
         </button>
         <!-- Desktop collapse toggle -->
         <button
@@ -221,8 +221,8 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
           :title="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
           :aria-label="collapsed ? 'Expand sidebar' : 'Collapse sidebar'"
         >
-          <PanelLeftClose v-if="!collapsed" class="w-4 h-4" />
-          <PanelLeftOpen v-else class="w-4 h-4" />
+          <PanelLeftClose aria-hidden="true" v-if="!collapsed" class="w-4 h-4" />
+          <PanelLeftOpen aria-hidden="true" v-else class="w-4 h-4" />
         </button>
       </div>
 
@@ -247,7 +247,7 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
                 : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 hover:text-gray-900 dark:hover:text-gray-200'
             ]"
           >
-            <component :is="item.icon" class="w-4 h-4 flex-shrink-0" />
+            <component :is="item.icon" aria-hidden="true" class="w-4 h-4 flex-shrink-0" />
             <span v-if="showLabels">{{ item.label }}</span>
           </RouterLink>
         </template>
@@ -263,7 +263,7 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
             collapsed && !isMobile ? 'justify-center px-0 py-2' : 'gap-3 px-3 py-2',
           ]"
         >
-          <component :is="dark ? Sun : Moon" class="w-4 h-4 flex-shrink-0" />
+          <component :is="dark ? Sun : Moon" aria-hidden="true" class="w-4 h-4 flex-shrink-0" />
           <span v-if="showLabels">{{ dark ? 'Light Mode' : 'Dark Mode' }}</span>
         </button>
         <TenantSwitcher :collapsed="!showLabels" />
@@ -277,7 +277,7 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
               collapsed && !isMobile ? 'justify-center px-0 py-2' : 'gap-3 px-3 py-2',
             ]"
           >
-            <LogOut class="w-4 h-4 flex-shrink-0" />
+            <LogOut aria-hidden="true" class="w-4 h-4 flex-shrink-0" />
             <span v-if="showLabels">Sign out</span>
           </button>
           <div v-if="showLabels" class="px-3 py-1.5">
@@ -292,7 +292,7 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
             collapsed && !isMobile ? 'justify-center px-0 py-2' : 'gap-3 px-3 py-2',
           ]"
         >
-          <LogIn class="w-4 h-4 flex-shrink-0" />
+          <LogIn aria-hidden="true" class="w-4 h-4 flex-shrink-0" />
           <span v-if="showLabels">Sign in</span>
         </RouterLink>
       </div>
@@ -302,7 +302,7 @@ const showLabels = computed(() => isMobile.value || !collapsed.value)
     <main class="app-main flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
       <div v-if="appConfig.demo" data-testid="demo-banner"
         class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 sm:px-6 py-2 text-xs sm:text-sm bg-amber-50 dark:bg-amber-950/60 text-amber-900 dark:text-amber-100 border-b border-amber-200 dark:border-amber-900">
-        <FlaskConical class="w-4 h-4 flex-shrink-0" />
+        <FlaskConical aria-hidden="true" class="w-4 h-4 flex-shrink-0" />
         <span class="min-w-0 flex-1"><strong class="font-semibold">Live demo.</strong>
           Claudius Banks is a made-up person and every number here is generated. Look around; nothing can be changed.</span>
         <a href="https://www.markcheli.com" class="font-medium underline underline-offset-2 whitespace-nowrap">Built by Mark Cheli</a>

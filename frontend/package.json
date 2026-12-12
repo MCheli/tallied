@@ -16,10 +16,10 @@
     "lint": "eslint src tests --max-warnings 0"
   },
   "dependencies": {
+    "@lucide/vue": "^1.14.0",
     "@tailwindcss/vite": "^4.2.1",
     "dompurify": "^3.5.1",
     "echarts": "^6.0.0",
-    "lucide-vue-next": "^1.0.0",
     "marked": "^18.4.0",
     "pinia": "^4.1.0",
     "tailwindcss": "^4.2.1",

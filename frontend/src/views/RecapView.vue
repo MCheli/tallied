@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight } from '@lucide/vue'
 import { api } from '../api/client'
 import { useFormatters } from '../composables/useFormatters'
 import { useTile } from '../composables/useDashboardTiles'
@@ -56,11 +56,11 @@ ORDER BY spent DESC`
     <div class="flex items-center gap-2 mb-6">
       <button type="button" class="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40"
         :disabled="!r" @click="go(r?.previous_week ?? null)">
-        <ChevronLeft class="w-4 h-4" /> Previous week
+        <ChevronLeft aria-hidden="true" class="w-4 h-4" /> Previous week
       </button>
       <button type="button" class="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded-lg border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 disabled:opacity-40"
         :disabled="!r?.next_week" @click="go(r?.next_week ?? null)">
-        Next week <ChevronRight class="w-4 h-4" />
+        Next week <ChevronRight aria-hidden="true" class="w-4 h-4" />
       </button>
     </div>
 

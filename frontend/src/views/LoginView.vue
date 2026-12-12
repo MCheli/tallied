@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ArrowRight, Database, FileText, LineChart, Landmark } from 'lucide-vue-next'
+import { ArrowRight, Database, FileText, LineChart, Landmark } from '@lucide/vue'
 import { useAuthStore } from '../stores/auth'
 import { useAppConfig } from '../stores/appConfig'
 import { signInErrorMessage } from '../config/signInErrors'
@@ -90,7 +90,7 @@ function handleGoogleLogin() {
         <ul class="hidden sm:flex flex-wrap gap-2">
           <li v-for="f in features" :key="f.label"
             class="inline-flex items-center gap-1.5 rounded-full bg-white/8 ring-1 ring-white/15 px-3 py-1 text-xs sm:text-sm text-indigo-50">
-            <component :is="f.icon" class="w-3.5 h-3.5 text-indigo-300" />{{ f.label }}
+            <component :is="f.icon" aria-hidden="true" class="w-3.5 h-3.5 text-indigo-300" />{{ f.label }}
           </li>
         </ul>
       </div>
@@ -114,7 +114,7 @@ function handleGoogleLogin() {
           </p>
           <button type="button" data-testid="enter-demo" :disabled="loading" @click="enterDemo"
             class="mt-6 w-full inline-flex items-center justify-center gap-2 py-3 bg-indigo-600 text-white text-sm font-semibold rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors">
-            {{ loading ? 'Opening…' : 'Enter the demo' }} <ArrowRight class="w-4 h-4" />
+            {{ loading ? 'Opening…' : 'Enter the demo' }} <ArrowRight aria-hidden="true" class="w-4 h-4" />
           </button>
           <p class="mt-3 text-xs text-gray-500 dark:text-gray-400">No sign-up, no email, nothing to install.</p>
           <div v-if="error" role="alert" class="mt-4 text-xs text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 rounded-lg px-3 py-2">{{ error }}</div>
@@ -171,7 +171,7 @@ function handleGoogleLogin() {
             class="group mt-8 block rounded-xl border border-indigo-100 dark:border-indigo-900/60 bg-indigo-50/60 dark:bg-indigo-950/30 p-4 hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors">
             <div class="flex items-center justify-between gap-3">
               <span class="text-sm font-semibold text-gray-900 dark:text-white">Just looking? Try the live demo</span>
-              <ArrowRight class="w-4 h-4 text-indigo-600 dark:text-indigo-400 transition-transform group-hover:translate-x-0.5" />
+              <ArrowRight aria-hidden="true" class="w-4 h-4 text-indigo-600 dark:text-indigo-400 transition-transform group-hover:translate-x-0.5" />
             </div>
             <p class="mt-1 text-xs text-gray-600 dark:text-gray-400 leading-relaxed">
               Every page, filled with the finances of Claudius Banks, a made-up household. Read-only, no sign-in.
