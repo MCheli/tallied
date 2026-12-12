@@ -6,7 +6,7 @@ import type { ECElementEvent } from 'echarts/core'
 import { LineChart, PieChart } from 'echarts/charts'
 import { GridComponent, TooltipComponent, LegendComponent, MarkPointComponent, MarkLineComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
-import { ChevronDown, ChevronRight } from 'lucide-vue-next'
+import { ChevronDown, ChevronRight } from '@lucide/vue'
 import { api } from '../api/client'
 import { useDataExplorer } from '../composables/useDataExplorer'
 import { useChartDefaults } from '../composables/useChartDefaults'
@@ -450,7 +450,7 @@ LIMIT 25 OFFSET :offset`,
                 <div class="text-sm font-semibold text-gray-900 dark:text-white whitespace-nowrap">{{ money(account.balance) }}</div>
                 <div class="text-[10px] text-gray-400">{{ totalCash > 0 ? ((account.balance || 0) / totalCash * 100).toFixed(1) + '% of cash' : '' }}</div>
               </div>
-              <component :is="expandedAccountId === account.id ? ChevronDown : ChevronRight" class="w-4 h-4 text-gray-400 flex-shrink-0" />
+              <component :is="expandedAccountId === account.id ? ChevronDown : ChevronRight" aria-hidden="true" class="w-4 h-4 text-gray-400 flex-shrink-0" />
             </button>
 
             <div v-if="expandedAccountId === account.id" class="border-t border-gray-100 dark:border-gray-800 px-4 sm:px-5 pb-2">
