@@ -13,12 +13,21 @@ from app.models.api_key import ApiKey
 from app.models.db_credential import DbCredential
 from app.models.tenant import Tenant, TenantMembership
 from app.models.user import User
-from app.services import table_rows
+from app.services import platform_admin_service, table_rows
+from app.services.access_revocation import Revoked, RevokeFailed
 from app.services.audit_service import log_event
 from app.services.db_credentials import warn_about_leftover_db_roles
 from app.services.tenant_service import create_tenant_schema
 
 logger = logging.getLogger("tallied.platform_admin")
+
+
+def _revoke_failed(e: RevokeFailed) -> HTTPException:
+    return HTTPException(status_code=502, detail=f"{e} Nothing else was changed; try again.")
+
+
+def _revoked(revoked: Revoked | None) -> dict | None:
+    return revoked.as_dict() if revoked is not None else None
 
 router = APIRouter(prefix="/platform", tags=["platform-admin"])
 
@@ -196,20 +205,16 @@ def update_user(
     user = db.get(User, user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    changes = {}
-    if body.is_active is not None:
-        changes["is_active"] = body.is_active
-        user.is_active = body.is_active
-    if body.is_admin is not None:
-        changes["is_admin"] = body.is_admin
-        user.is_admin = body.is_admin
-    db.commit()
-    db.refresh(user)
+    try:
+        changes, revoked = platform_admin_service.update_user(
+            db, user, is_active=body.is_active, is_admin=body.is_admin)
+    except RevokeFailed as e:
+        raise _revoke_failed(e) from e
 
     log_event(
         action="admin_action", resource_type="user", resource_id=str(user.id),
         user_id=_admin.user_id,
-        details={"action": "update_user", "email": user.email, "changes": changes},
+        details={"action": "update_user", "email": user.email, "changes": changes, "revoked": _revoked(revoked)},
     )
 
     return {
@@ -219,6 +224,7 @@ def update_user(
         "is_admin": user.is_admin,
         "is_active": user.is_active,
         "status": getattr(user, "status", "active"),
+        "revoked": _revoked(revoked),
     }
 
 
@@ -274,17 +280,23 @@ def update_tenant(
     tenant = db.get(Tenant, tenant_id)
     if not tenant:
         raise HTTPException(status_code=404, detail="Tenant not found")
-    if body.display_name is not None:
-        tenant.display_name = body.display_name
-    if body.is_active is not None:
-        tenant.is_active = body.is_active
-    db.commit()
-    db.refresh(tenant)
+    try:
+        revoked = platform_admin_service.update_tenant(
+            db, tenant, display_name=body.display_name, is_active=body.is_active)
+    except RevokeFailed as e:
+        raise _revoke_failed(e) from e
+    if revoked is not None:
+        log_event(
+            action="admin_action", resource_type="tenant", resource_id=str(tenant.id),
+            user_id=_admin.user_id,
+            details={"action": "deactivate_tenant", "revoked": revoked.as_dict()},
+        )
     return {
         "id": tenant.id,
         "display_name": tenant.display_name,
         "slug": tenant.slug,
         "is_active": tenant.is_active,
+        "revoked": _revoked(revoked),
     }
 
 
@@ -418,16 +430,18 @@ def remove_user_from_tenant(
     _admin: TenantContext = Depends(require_admin),
     db: Session = Depends(get_db),
 ):
-    """Remove a user from a tenant."""
-    membership = db.execute(
-        select(TenantMembership).where(
-            TenantMembership.user_id == user_id,
-            TenantMembership.tenant_id == tenant_id,
-        )
-    ).scalar_one_or_none()
+    """Remove a user from a tenant, revoking their database roles, webhooks and forwarding addresses there."""
+    membership = platform_admin_service.find_membership(db, user_id, tenant_id)
     if not membership:
         raise HTTPException(status_code=404, detail="Membership not found")
 
-    db.delete(membership)
-    db.commit()
-    return {"status": "ok", "user_id": user_id, "tenant_id": tenant_id}
+    try:
+        revoked = platform_admin_service.remove_membership(db, membership)
+    except RevokeFailed as e:
+        raise _revoke_failed(e) from e
+    log_event(
+        action="admin_action", resource_type="user", resource_id=str(user_id),
+        user_id=_admin.user_id,
+        details={"action": "remove_from_tenant", "tenant_id": tenant_id, "revoked": revoked.as_dict()},
+    )
+    return {"status": "ok", "user_id": user_id, "tenant_id": tenant_id, "revoked": revoked.as_dict()}

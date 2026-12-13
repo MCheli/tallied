@@ -980,6 +980,27 @@ requirements:
       - backend/app/services/table_rows.py
     notes:
       - "2026-12-11: triage of the first full Semgrep scan (88 ERROR findings). None put a request value into SQL text; the NOTIFY payload was escaped by hand and is now bound. No visible change, so no tour screenshot."
+  - id: NFR-SEC-008
+    title: Taking someone out revokes their database roles, webhooks and forwarding addresses
+    job: platform
+    area: security
+    priority: p1
+    done_means:
+      - "Removing a user from a tenant (DELETE /platform/users/{id}/tenants/{id}) drops their tld_* roles for that tenant, turns off their webhooks there and unverifies and deactivates their forwarding addresses there; their other tenants and other members are untouched (unit tests)."
+      - "Deactivating a user does the same in every tenant; deactivating a tenant does it for every member of that tenant; other admin edits revoke nothing (unit tests)."
+      - "If a role cannot be dropped the admin gets 502 naming it and the membership or status is left as it was (unit test). A revoked forwarding address routes nothing and can be registered again only with a new verification (unit test)."
+    status: done
+    evidence:
+      - backend/tests/test_api/test_access_revocation.py::test_removing_a_member_revokes_their_access_in_that_tenant_only
+      - backend/tests/test_api/test_access_revocation.py::test_deactivating_a_user_revokes_their_access_everywhere
+      - backend/tests/test_api/test_access_revocation.py::test_deactivating_a_tenant_revokes_everyones_access_to_it
+      - backend/tests/test_api/test_access_revocation.py::test_other_changes_revoke_nothing
+      - backend/tests/test_api/test_access_revocation.py::test_a_role_that_cannot_be_dropped_stops_the_removal
+      - backend/tests/test_api/test_access_revocation.py::test_a_revoked_forwarding_address_can_be_registered_again
+      - backend/app/services/access_revocation.py
+      - backend/app/services/platform_admin_service.py
+    notes:
+      - "2026-12-13 (Tasks #442, from the 12-12 sweep): API keys and sessions were already refused on every request once the membership or the user or tenant is gone; these three outlived it. The touched platform routes moved their writes into services/platform_admin_service.py. Users or tenants deactivated before this change are not swept retroactively; leftover tld_* roles still show on /platform/stats. Admin Portal is outside make tour, so no screenshot."
   - id: NFR-MIG-001
     title: Migrations build an empty database
     job: platform
