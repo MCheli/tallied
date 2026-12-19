@@ -15,9 +15,19 @@ from app.models.investment import StockPrice
 logger = logging.getLogger("tallied.stock_price")
 
 
+SYMBOL_RE = re.compile(r"^[A-Z0-9.\-^]{1,12}$")
+
+
+def valid_symbol(symbol: str) -> bool:
+    return bool(symbol) and bool(SYMBOL_RE.match(symbol.upper()))
+
+
 def fetch_price(symbol: str) -> float | None:
-    """Get the current market price for a stock symbol via Yahoo Finance."""
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d"
+    """Get the current market price for a stock symbol via Yahoo Finance. None for anything that is not a
+    ticker: the symbol becomes part of the request path, and it comes from user-entered or imported data."""
+    if not valid_symbol(symbol):
+        return None
+    url =f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1d&range=1d"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         resp = urllib.request.urlopen(req, timeout=5)
@@ -27,13 +37,8 @@ def fetch_price(symbol: str) -> float | None:
         return None
 
 
-SYMBOL_RE = re.compile(r"^[A-Z0-9.\-^]{1,12}$")
 HISTORY_TTL_SECONDS = 6 * 3600
 _history_cache: dict[tuple[str, str], tuple[float, list[dict]]] = {}
-
-
-def valid_symbol(symbol: str) -> bool:
-    return bool(symbol) and bool(SYMBOL_RE.match(symbol.upper()))
 
 
 def fetch_price_history(symbol: str, range_: str = "5y", interval: str = "1wk") -> list[dict]:

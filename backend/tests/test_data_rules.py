@@ -198,6 +198,31 @@ def test_price_cache_keeps_seed_rows(db_session, monkeypatch):
     assert stock_price.get_or_fetch_price(db_session, "AAPL") == 531.01  # no row for today: fetched and cached
 
 
+def test_live_price_lookup_only_asks_for_tickers(monkeypatch):
+    """The symbol becomes part of the request path: anything that is not a ticker makes no request."""
+    import io
+    import urllib.request
+
+    from app.api import retirement
+    from app.services import stock_price
+
+    asked = []
+
+    def fake_urlopen(req, timeout=None):
+        asked.append(req.full_url)
+        return io.BytesIO(b'{"chart": {"result": [{"meta": {"regularMarketPrice": 12.5}}]}}')
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    for bad in ("", "N/A", "../../v7/finance/quote?symbols=X", "MSFT?range=max", "MS FT", "A" * 13):
+        assert stock_price.fetch_price(bad) is None
+        assert retirement._fetch_fund_price(bad) is None
+    assert asked == []
+    assert stock_price.fetch_price("MSFT") == 12.5
+    assert retirement._fetch_fund_price(" FXAIX ") == 12.5  # an imported ticker with stray spaces still prices
+    assert stock_price.fetch_price("BRK-B") == 12.5 and stock_price.fetch_price("^GSPC") == 12.5
+    assert [u.split("/chart/")[1].split("?")[0] for u in asked] == ["MSFT", "FXAIX", "BRK-B", "^GSPC"]
+
+
 
 def test_refunds_net_spending_but_income_does_not(client, db_session):
     _account(db_session, "card", group="Credit Cards", atype="credit_card")

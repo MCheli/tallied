@@ -4,7 +4,6 @@
 Provides account summary, contribution breakdown, holdings with live prices,
 historical balance trend, and contribution-rate edits. Statements are imported through the unified import flow.
 """
-import json
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -216,13 +215,7 @@ def _dec(val) -> Decimal | None:
 
 
 def _fetch_fund_price(ticker: str) -> float | None:
-    """Fetch current fund/ETF price from Yahoo Finance."""
-    import urllib.request
-    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ticker}?interval=1d&range=1d"
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    try:
-        resp = urllib.request.urlopen(req, timeout=5)
-        data = json.loads(resp.read())
-        return data["chart"]["result"][0]["meta"]["regularMarketPrice"]
-    except Exception:
-        return None
+    """Fetch current fund/ETF price from Yahoo Finance (None when the ticker is not a valid symbol)."""
+    from app.services.stock_price import fetch_price
+
+    return fetch_price(ticker.strip())
