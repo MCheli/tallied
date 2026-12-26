@@ -256,17 +256,15 @@ def _execute_sized(conn: Connection, sql: str, shown: str) -> dict:
     result is larger than MAX_RESULT_BYTES. EXPLAIN returns a plan, not the rows, and runs as written."""
     if sql.split(None, 1)[0].upper() == "EXPLAIN":
         return _execute(conn, sql, shown)
-    result = conn.execute(text(sized_sql(sql)))
-    columns = list(result.keys())[1:]
-    fetched = result.fetchmany(MAX_ROWS)
-    result.close()
-    size = int(fetched[0][0]) if fetched else 0
+    out = _execute(conn, sized_sql(sql), shown)  # the one place the runner hands SQL to the database
+    size_column, columns = out["columns"][0], out["columns"][1:]
+    size = int(out["rows"][0][size_column] or 0) if out["rows"] else 0
     if size > MAX_RESULT_BYTES:
         raise QueryRejected(
             f"Result too large ({size / 1_000_000:.1f} MB; the limit is {MAX_RESULT_BYTES // 1_000_000} MB). "
             "Select fewer rows or columns."
         )
-    rows = [dict(zip(columns, row[1:])) for row in fetched] if size else []
+    rows = [{c: row[c] for c in columns} for row in out["rows"]] if size else []
     return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
 
 
