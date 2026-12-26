@@ -47,6 +47,27 @@ class TestSqlRunnerIsolation:
         assert resp.json()["row_count"] == 1000
         assert resp.json()["rows"][0]["g"] == 1
 
+    def test_result_size_cap(self, client, seed_test_data):
+        from app.services.sql_runner import MAX_RESULT_BYTES
+
+        resp = _run(client, f"SELECT repeat('x', {MAX_RESULT_BYTES + 1}) AS big")
+        assert resp.status_code == 400, resp.text[:300]
+        assert "too large" in resp.text.lower() and len(resp.content) < 2000
+        # Many rows that are each small enough add up the same way.
+        resp = _run(client, f"SELECT repeat('x', {MAX_RESULT_BYTES // 500}) AS big FROM generate_series(1, 600) LIMIT 600")
+        assert resp.status_code == 400, resp.text[:300]
+        resp = _run(client, "SELECT repeat('x', 100000) AS big, 7 AS n")
+        assert resp.status_code == 200, resp.text[:300]
+        body = resp.json()
+        assert body["columns"] == ["big", "n"] and body["row_count"] == 1
+        assert len(body["rows"][0]["big"]) == 100000 and body["rows"][0]["n"] == 7
+
+    def test_empty_result_has_columns_and_no_rows(self, client, seed_test_data):
+        resp = _run(client, "SELECT id, name FROM accounts WHERE 1 = 0")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["columns"] == ["id", "name"]
+        assert resp.json()["rows"] == [] and resp.json()["row_count"] == 0
+
     def test_explain_still_runs(self, client, seed_test_data):
         resp = _run(client, "EXPLAIN SELECT count(*) FROM accounts")
         assert resp.status_code == 200, resp.text

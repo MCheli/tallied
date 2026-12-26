@@ -11,7 +11,8 @@ Isolation is enforced by Postgres, not by parsing:
 - `search_path` is set to the tenant schema alone for the transaction (and as the
   role's default);
 - the transaction is READ ONLY and has a statement timeout (both also role defaults);
-- the query runs as a subquery under the runner's own LIMIT (MAX_ROWS), whatever LIMIT it carries;
+- the query runs as a subquery under the runner's own LIMIT (MAX_ROWS), whatever LIMIT it carries,
+  and its rows are only sent while they add up to at most MAX_RESULT_BYTES;
 - queries may not call functions that change settings or run SQL passed as a string,
   nor use Unicode-escaped identifiers (defence in depth).
 
@@ -50,6 +51,7 @@ RUNNER_ROLE_PREFIX = "tallied_sql_runner_"
 SCHEMA_NAME_RE = re.compile(r"^tenant_[a-z0-9_]{1,40}$")
 STATEMENT_TIMEOUT_MS = 5000
 MAX_ROWS = 1000
+MAX_RESULT_BYTES = 20_000_000  # the rows as text, measured in the database before they are sent
 RUNNER_CONNECTION_LIMIT = 3
 RUNNER_PASSWORD_KDF_ROUNDS = 100_000  # cached per role, so paid once per process
 
@@ -224,12 +226,47 @@ def capped_sql(sql: str) -> str:
     return f"SELECT * FROM (\n{sql}\n) AS runner_result LIMIT {MAX_ROWS}"
 
 
+def sized_sql(sql: str) -> str:
+    """PostgreSQL only: `capped_sql(sql)` run once (MATERIALIZED), with the size of its rows as text in a
+    leading column and the rows themselves joined on only while that size is within MAX_RESULT_BYTES. The
+    database, not the web process, holds a result that is too large. Always returns at least one row:
+    the size, then NULLs when there are no rows to show."""
+    return (
+        "WITH runner_rows AS MATERIALIZED (\n"
+        f"{capped_sql(sql)}\n"
+        "), runner_size AS (\n"
+        "SELECT coalesce(sum(octet_length(r::text)), 0) AS n FROM runner_rows AS r\n"
+        ")\n"
+        "SELECT s.n AS runner_result_bytes, rr.* FROM runner_size AS s "
+        f"LEFT JOIN runner_rows AS rr ON s.n <= {MAX_RESULT_BYTES}"
+    )
+
+
 def _execute(conn: Connection, sql: str, shown: str) -> dict:
     """Run `sql` (already capped) and report `shown`, the query as the page sent it."""
     result = conn.execute(text(sql))
     columns = list(result.keys())
     rows = [dict(zip(columns, row)) for row in result.fetchmany(MAX_ROWS)]
     result.close()
+    return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
+
+
+def _execute_sized(conn: Connection, sql: str, shown: str) -> dict:
+    """PostgreSQL: run `sql` under the row cap and the result size cap. Raises QueryRejected when the
+    result is larger than MAX_RESULT_BYTES. EXPLAIN returns a plan, not the rows, and runs as written."""
+    if sql.split(None, 1)[0].upper() == "EXPLAIN":
+        return _execute(conn, sql, shown)
+    result = conn.execute(text(sized_sql(sql)))
+    columns = list(result.keys())[1:]
+    fetched = result.fetchmany(MAX_ROWS)
+    result.close()
+    size = int(fetched[0][0]) if fetched else 0
+    if size > MAX_RESULT_BYTES:
+        raise QueryRejected(
+            f"Result too large ({size / 1_000_000:.1f} MB; the limit is {MAX_RESULT_BYTES // 1_000_000} MB). "
+            "Select fewer rows or columns."
+        )
+    rows = [dict(zip(columns, row[1:])) for row in fetched] if size else []
     return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
 
 
@@ -256,6 +293,6 @@ def run_readonly_query(db: Session, schema: str, sql: str, limit: int = 100) -> 
         conn.execute(identifier_sql("SET LOCAL statement_timeout = {ms}", ms=STATEMENT_TIMEOUT_MS))
         conn.execute(identifier_sql("SET LOCAL search_path TO {schema}", schema=schema))
         try:
-            return _execute(conn, capped_sql(sql), sql)
+            return _execute_sized(conn, sql, sql)
         finally:
             conn.rollback()

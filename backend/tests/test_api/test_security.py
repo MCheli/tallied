@@ -185,6 +185,14 @@ def test_sql_runner_explain_is_not_wrapped():
     assert capped_sql("select 1 -- x").endswith("\n) AS runner_result LIMIT 1000")
 
 
+def test_sql_runner_sized_query_wraps_the_capped_one():
+    from app.services.sql_runner import MAX_RESULT_BYTES, capped_sql, sized_sql
+
+    sql = sized_sql("select 1 -- x")
+    assert f"MATERIALIZED (\n{capped_sql('select 1 -- x')}\n)" in sql
+    assert sql.endswith(f"ON s.n <= {MAX_RESULT_BYTES}")
+
+
 def test_login_is_rate_limited_per_ip(client):
     from app.middleware.rate_limit import login_limiter
 
