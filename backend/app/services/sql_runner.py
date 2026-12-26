@@ -230,24 +230,32 @@ def sized_sql(sql: str) -> str:
     """PostgreSQL only: `capped_sql(sql)` run once (MATERIALIZED), with the size of its rows as text in a
     leading column and the rows themselves joined on only while that size is within MAX_RESULT_BYTES. The
     database, not the web process, holds a result that is too large. Always returns at least one row:
-    the size, then NULLs when there are no rows to show."""
+    the size, then NULLs when there are no rows to show. `r.*` is the whole row whatever its columns are
+    called (a bare `r` would be the query's own column of that name, if it has one)."""
     return (
         "WITH runner_rows AS MATERIALIZED (\n"
         f"{capped_sql(sql)}\n"
         "), runner_size AS (\n"
-        "SELECT coalesce(sum(octet_length(r::text)), 0) AS n FROM runner_rows AS r\n"
+        "SELECT coalesce(sum(octet_length((r.*)::text)), 0) AS n FROM runner_rows AS r\n"
         ")\n"
         "SELECT s.n AS runner_result_bytes, rr.* FROM runner_size AS s "
         f"LEFT JOIN runner_rows AS rr ON s.n <= {MAX_RESULT_BYTES}"
     )
 
 
-def _execute(conn: Connection, sql: str, shown: str) -> dict:
-    """Run `sql` (already capped) and report `shown`, the query as the page sent it."""
+def _fetch(conn: Connection, sql: str) -> tuple[list[str], list]:
+    """The one place the runner hands SQL to the database: column names and at most MAX_ROWS rows."""
     result = conn.execute(text(sql))
     columns = list(result.keys())
-    rows = [dict(zip(columns, row)) for row in result.fetchmany(MAX_ROWS)]
+    rows = result.fetchmany(MAX_ROWS)
     result.close()
+    return columns, rows
+
+
+def _execute(conn: Connection, sql: str, shown: str) -> dict:
+    """Run `sql` (already capped) and report `shown`, the query as the page sent it."""
+    columns, fetched = _fetch(conn, sql)
+    rows = [dict(zip(columns, row)) for row in fetched]
     return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
 
 
@@ -256,15 +264,16 @@ def _execute_sized(conn: Connection, sql: str, shown: str) -> dict:
     result is larger than MAX_RESULT_BYTES. EXPLAIN returns a plan, not the rows, and runs as written."""
     if sql.split(None, 1)[0].upper() == "EXPLAIN":
         return _execute(conn, sql, shown)
-    out = _execute(conn, sized_sql(sql), shown)  # the one place the runner hands SQL to the database
-    size_column, columns = out["columns"][0], out["columns"][1:]
-    size = int(out["rows"][0][size_column] or 0) if out["rows"] else 0
+    # The size is read by position: the query may have a column with the size column's name.
+    columns, fetched = _fetch(conn, sized_sql(sql))
+    columns = columns[1:]
+    size = int(fetched[0][0] or 0) if fetched else 0
     if size > MAX_RESULT_BYTES:
         raise QueryRejected(
             f"Result too large ({size / 1_000_000:.1f} MB; the limit is {MAX_RESULT_BYTES // 1_000_000} MB). "
             "Select fewer rows or columns."
         )
-    rows = [{c: row[c] for c in columns} for row in out["rows"]] if size else []
+    rows = [dict(zip(columns, row[1:])) for row in fetched] if size else []
     return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
 
 
