@@ -47,6 +47,48 @@ class TestSqlRunnerIsolation:
         assert resp.json()["row_count"] == 1000
         assert resp.json()["rows"][0]["g"] == 1
 
+    def test_result_size_cap(self, client, seed_test_data):
+        from app.services.sql_runner import MAX_RESULT_BYTES
+
+        resp = _run(client, f"SELECT repeat('x', {MAX_RESULT_BYTES + 1}) AS big")
+        assert resp.status_code == 400, resp.text[:300]
+        assert "too large" in resp.text.lower() and len(resp.content) < 2000
+        # Many rows that are each small enough add up the same way.
+        resp = _run(client, f"SELECT repeat('x', {MAX_RESULT_BYTES // 500}) AS big FROM generate_series(1, 600) LIMIT 600")
+        assert resp.status_code == 400, resp.text[:300]
+        resp = _run(client, "SELECT repeat('x', 100000) AS big, 7 AS n")
+        assert resp.status_code == 200, resp.text[:300]
+        body = resp.json()
+        assert body["columns"] == ["big", "n"] and body["row_count"] == 1
+        assert len(body["rows"][0]["big"]) == 100000 and body["rows"][0]["n"] == 7
+
+    def test_result_size_cap_whatever_the_columns_are_called(self, client, seed_test_data):
+        """The wrapper's own names (r, rr, s, n, runner_result_bytes) may also be the query's column names."""
+        from app.services.sql_runner import MAX_RESULT_BYTES
+
+        resp = _run(client, f"SELECT repeat('x', {MAX_RESULT_BYTES + 1}) AS big, 1 AS r, 2 AS rr, 3 AS s, 4 AS n")
+        assert resp.status_code == 400, resp.text[:300]
+        assert "too large" in resp.text.lower() and len(resp.content) < 2000
+        resp = _run(client, "SELECT 1 AS r, 2 AS rr, 3 AS s, 4 AS n, 'five' AS runner_result_bytes, 6 AS runner_result")
+        assert resp.status_code == 200, resp.text[:300]
+        body = resp.json()
+        assert body["columns"] == ["r", "rr", "s", "n", "runner_result_bytes", "runner_result"]
+        assert body["rows"] == [{"r": 1, "rr": 2, "s": 3, "n": 4, "runner_result_bytes": "five", "runner_result": 6}]
+
+    def test_rows_keep_their_order_and_types(self, client, seed_test_data):
+        resp = _run(client, "SELECT g, g::text AS t, NULL AS nothing FROM generate_series(1, 300) g ORDER BY g DESC")
+        assert resp.status_code == 200, resp.text[:300]
+        body = resp.json()
+        assert body["columns"] == ["g", "t", "nothing"] and body["row_count"] == 10
+        assert [r["g"] for r in body["rows"]] == list(range(300, 290, -1))
+        assert body["rows"][0] == {"g": 300, "t": "300", "nothing": None}
+
+    def test_empty_result_has_columns_and_no_rows(self, client, seed_test_data):
+        resp = _run(client, "SELECT id, name FROM accounts WHERE 1 = 0")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["columns"] == ["id", "name"]
+        assert resp.json()["rows"] == [] and resp.json()["row_count"] == 0
+
     def test_explain_still_runs(self, client, seed_test_data):
         resp = _run(client, "EXPLAIN SELECT count(*) FROM accounts")
         assert resp.status_code == 200, resp.text
