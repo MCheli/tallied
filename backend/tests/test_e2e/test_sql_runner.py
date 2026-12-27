@@ -92,6 +92,24 @@ class TestSqlRunnerIsolation:
     def test_explain_still_runs(self, client, seed_test_data):
         resp = _run(client, "EXPLAIN SELECT count(*) FROM accounts")
         assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["columns"] == ["QUERY PLAN"] and body["row_count"] >= 1
+        assert body["rows"][0]["QUERY PLAN"].startswith("Limit")  # the page's LIMIT is added, as before
+        assert any("Aggregate" in r["QUERY PLAN"] for r in body["rows"])
+        resp = _run(client, "EXPLAIN (VERBOSE, FORMAT JSON) SELECT count(*) FROM accounts")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["rows"][0]["QUERY PLAN"][0]["Plan"]["Node Type"] == "Limit"
+
+    @pytest.mark.parametrize("options", ["VERBOSE", "VERBOSE, FORMAT JSON"])
+    def test_explain_plan_size_cap(self, client, seed_test_data, options):
+        """A CTE of 400 long-named columns scanned 600 times: VERBOSE prints every column, qualified, at every
+        scan, so an ~86 KB query plans to ~25 MB within the statement timeout (measured on PostgreSQL 16)."""
+        cte, pad = "c" * 63, "x" * 57
+        cols = ", ".join(f"length(id) + {i} AS {pad}{i:05d}" for i in range(400))
+        body = " UNION ALL ".join([f"SELECT * FROM {cte}"] * 600)
+        resp = _run(client, f"EXPLAIN ({options}) WITH {cte} AS MATERIALIZED (SELECT {cols} FROM accounts) {body}")
+        assert resp.status_code == 400, resp.text[:300]
+        assert "too large" in resp.text.lower() and len(resp.content) < 2000
 
     def test_statement_timeout_applies(self, client, seed_test_data):
         resp = _run(client, "SELECT pg_sleep(8)")
