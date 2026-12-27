@@ -185,6 +185,29 @@ def test_sql_runner_explain_is_not_wrapped():
     assert capped_sql("select 1 -- x").endswith("\n) AS runner_result LIMIT 1000")
 
 
+def test_sql_runner_explain_plan_is_measured_and_otherwise_unchanged():
+    from app.services import sql_runner
+
+    plan = [("Aggregate  (cost=1.04..1.05 rows=1 width=8)",), ("  ->  Seq Scan on accounts",)]
+    with patch.object(sql_runner, "_fetch", return_value=(["QUERY PLAN"], plan)) as fetch:
+        res = sql_runner._execute_sized(None, "EXPLAIN SELECT count(*) FROM accounts LIMIT 10", "shown")
+    assert fetch.call_args.args[1] == "EXPLAIN SELECT count(*) FROM accounts LIMIT 10"  # runs as written
+    assert res == {"columns": ["QUERY PLAN"], "rows": [{"QUERY PLAN": p[0]} for p in plan],
+                   "row_count": 2, "query": "shown"}
+
+    big = [("x" * (sql_runner.MAX_RESULT_BYTES // 2),), ("x" * (sql_runner.MAX_RESULT_BYTES // 2 + 1),)]
+    with patch.object(sql_runner, "_fetch", return_value=(["QUERY PLAN"], big)):
+        with pytest.raises(sql_runner.QueryRejected, match="too large"):
+            sql_runner._execute_sized(None, "EXPLAIN (VERBOSE) SELECT 1", "shown")
+
+
+def test_sql_runner_plan_bytes_counts_text_and_json_plans():
+    from app.services.sql_runner import plan_bytes
+
+    assert plan_bytes([("abc",), ("é",), (None,)]) == 5
+    assert plan_bytes([([{"Plan": {"Node Type": "Result"}}],)]) == len('[{"Plan": {"Node Type": "Result"}}]')
+
+
 def test_sql_runner_sized_query_wraps_the_capped_one():
     from app.services.sql_runner import MAX_RESULT_BYTES, capped_sql, sized_sql
 
