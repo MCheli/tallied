@@ -22,6 +22,7 @@ from app.models.account import Account
 from app.models.balance import BalanceSnapshot
 from app.models.sync_job import SyncJob
 from app.models.transaction import Transaction
+from app.services import bank_link_health
 from app.services.categorize import apply_rules
 from app.services.providers import ALL_PROVIDERS, get_provider
 from app.services.providers.base import ProviderError, type_and_group_for
@@ -87,7 +88,7 @@ async def sync_tenant(schema: str, provider_name: str) -> dict:
         try:
             for name in adopt_reconnected_accounts(provider, connection, snapshot.accounts):
                 logger.warning("%s: %s came back under a new id after a reconnect; kept its history", provider.display_name, name)
-                warnings.append(f"{name} was reconnected; its history was kept.")
+                warnings.append(f"{name}{bank_link_health.RECONNECTED_SUFFIX}")
             for acct in snapshot.accounts:
                 cfg = connection.configs.get(acct.id)
                 if cfg is None:
@@ -400,9 +401,26 @@ async def sync_all_tenants():
                 logger.warning("Skipping %s/%s: sync_jobs missing (migration pending?)", schema, provider)
                 continue
             await run_sync_with_job(schema, job_id, provider)
+            report_bank_links(schema, provider, job_id)
             results.append({"schema": schema, "provider": provider, "job_id": job_id})
         refresh_company_stock(schema)
     return results
+
+
+def report_bank_links(schema: str, provider: str, job_id: int) -> None:
+    """After a scheduled sync: one BANK LINK DOWN line per link first reported down (again every 7 days while
+    it stays down) and one BANK LINK RESTORED line when it recovers (services/bank_link_health.py). The
+    lines are kept on the job row before they are logged, so a restart does not repeat them."""
+    if provider != bank_link_health.PROVIDER:
+        return
+    try:
+        with tenant_session(schema) as db:
+            events = bank_link_health.record_after_scheduled_sync(db, job_id)
+    except Exception:
+        logger.exception("Bank link check failed for %s", schema)
+        return
+    for event in events:
+        logger.log(event.level, event.line)
 
 
 def refresh_company_stock(schema: str) -> None:

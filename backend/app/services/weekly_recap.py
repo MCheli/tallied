@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import calendar
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -19,6 +19,7 @@ from app.engine.spending import detect_recurring
 from app.models.investment import RSUGrant, StockPrice, VestEvent
 from app.models.transaction import Transaction
 from app.services.balances import latest_balances
+from app.services.bank_link_health import problems_in_week
 from app.services.spending_rules import INCOME_CATEGORIES, spending_filter
 
 PRIOR_WEEKS = 4
@@ -108,7 +109,7 @@ def _next_charge(last: date) -> date:
     return nxt.replace(day=min(last.day, calendar.monthrange(nxt.year, nxt.month)[1]))
 
 
-def weekly_recap(db: Session, today: date, week_start: date | None = None) -> dict:
+def weekly_recap(db: Session, today: date, week_start: date | None = None, now: datetime | None = None) -> dict:
     start = week_start or last_completed_week(today)
     start -= timedelta(days=(start.weekday() + 1) % 7)  # any date → its Sunday
     end = start + timedelta(days=6)
@@ -173,6 +174,7 @@ def weekly_recap(db: Session, today: date, week_start: date | None = None) -> di
         row["shares"] += shares
         row["est_value"] = round(row["est_value"] + shares * prices.get(symbol or "", 0.0), 2)
 
+    link_problems = problems_in_week(db, start, end, now)
     recap = {
         "week_start": start.isoformat(),
         "week_end": end.isoformat(),
@@ -194,6 +196,10 @@ def weekly_recap(db: Session, today: date, week_start: date | None = None) -> di
         "uncategorized": sum(1 for r in week_rows if not r.category),
         "upcoming_bills": bills,
         "upcoming_vests": sorted(vests.values(), key=lambda v: v["date"]),
+        # Bank links down during the week or still down (services/bank_link_health.py): their purchases
+        # are missing, so the spending total is too low.
+        "link_problems": link_problems,
+        "spending_complete": not any(p["affects_spending"] for p in link_problems),
     }
     recap["headline"] = headline(recap)
     return recap
@@ -211,7 +217,17 @@ def short_date(iso: str) -> str:
 def headline(r: dict) -> str:
     """One plain sentence from the recap's numbers; no model writes it, so it is never a guess."""
     parts: list[str] = []
-    if r["spending"] <= 0:
+    missing = [p for p in r.get("link_problems") or [] if p["affects_spending"]]
+    if missing:
+        # Never present the total as complete: no comparison with the average, and why it is too low.
+        banks = " and ".join(
+            f"{p['institution']} purchases are missing since {short_date(p['since'])}" if p["still_down"]
+            else f"{p['institution']} purchases may be missing from {short_date(p['since'])} to {short_date(p['restored_on'])}"
+            for p in missing
+        )
+        verdict = "is too low" if any(p["still_down"] for p in missing) else "may be too low"
+        parts.append(f"Spending is incomplete: Tallied counts {usd(max(r['spending'], 0))}, which {verdict} because {banks}")
+    elif r["spending"] <= 0:
         parts.append("No spending this week")
     else:
         s = f"You spent {usd(r['spending'])}"

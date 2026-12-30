@@ -1,0 +1,337 @@
+"""Which banks behind the SimpleFIN connection have a dead or silent link (SYNC-WARN-002).
+
+A bank link can drop while every sync still "succeeds": SimpleFIN keeps answering, adds a warning
+("Connection to <bank> may need attention. Auth required") and keeps sending the last balance it
+had. For months nobody noticed, and the bank's purchases were missing from every spending total.
+
+Three signals, worked out from what is already stored (sync_jobs, balance_snapshots, transactions):
+
+  (a) warning      the provider's warning names the bank in completed syncs at least
+                   WARNED_MIN_HOURS apart (two in a row, about 12 hours apart). A single warning is
+                   often transient; a scheduler restart runs extra syncs minutes apart, so it is
+                   elapsed time, not a count, that confirms it. Failed syncs in between are ignored.
+  (b) frozen       an account's newest balance date from the provider is more than
+                   STALE_BALANCE_DAYS old although syncs kept succeeding after it.
+  (c) all failed   every sync of the provider has failed for more than ALL_FAILED_DAYS.
+
+Only accounts with balances or transactions switched on in Settings count, so a bank that has been
+switched off never nags. "Since" comes from the sync history: the first job of the unbroken run of
+warned syncs, the frozen balance date, or the first failed sync. Times are the jobs' finished_at
+(written by the app in UTC; started_at is the database's clock).
+
+After each scheduled sync, `record_after_scheduled_sync` decides which lines the scheduler logs
+(BANK LINK DOWN when a link is first reported down and again every REPEAT_DAYS while it stays down,
+BANK LINK RESTORED when it recovers) and keeps what it logged on that sync_jobs row
+(`link_alerts`), so a scheduler restart does not repeat a line and the weekly recap can tell
+which weeks a bank was missing from.
+
+The lines carry the bank's name and dates only: no amounts, account numbers or credentials.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
+
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session
+
+from app.models.account import Account
+from app.models.balance import BalanceSnapshot
+from app.models.simplefin_link import SimpleFinAccountConfig
+from app.models.sync_job import SyncJob
+from app.models.transaction import Transaction
+
+PROVIDER = "simplefin"
+PROVIDER_LABEL = "SimpleFIN"
+ALL_BANKS_KEY = "*"
+
+WARNED_MIN_HOURS = 10
+STALE_BALANCE_DAYS = 3
+ALL_FAILED_DAYS = 2
+REPEAT_DAYS = 7
+HISTORY_JOBS = 2000  # about 2.5 years of twice-daily syncs
+
+# Account types whose balance moves every few days; a mortgage or loan the bank updates monthly
+# would otherwise look frozen. Accounts that sync transactions always count.
+DAILY_BALANCE_TYPES = ("cash", "credit_card")
+
+DOWN_PREFIX = "BANK LINK DOWN:"
+RESTORED_PREFIX = "BANK LINK RESTORED:"
+
+# The scheduler adds this note to a job's warnings itself; it is not the provider's warning.
+RECONNECTED_SUFFIX = " was reconnected; its history was kept."
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def _day(d: date) -> str:
+    return f"{d:%b} {d.day}, {d.year}"
+
+
+@dataclass
+class DownLink:
+    key: str
+    institution: str
+    since: date
+    syncs_transactions: bool
+    last_transaction: date | None = None
+    reasons: list[str] = field(default_factory=list)
+
+    def log_line(self) -> str:
+        if self.syncs_transactions and self.last_transaction:
+            missing = f"purchases after {self.last_transaction.isoformat()} are missing"
+        elif self.syncs_transactions:
+            missing = "its purchases are missing"
+        else:
+            missing = "its balances are out of date"
+        return (f"{DOWN_PREFIX} {self.institution} since {self.since.isoformat()}: "
+                f"{missing} until it is signed in again at {PROVIDER_LABEL}")
+
+
+@dataclass
+class _Bank:
+    institution: str
+    configs: list[SimpleFinAccountConfig]
+
+    @property
+    def syncs_transactions(self) -> bool:
+        return any(c.sync_transactions for c in self.configs)
+
+
+def _banks(db: Session) -> dict[str, _Bank]:
+    """The banks with at least one account whose balances or transactions are switched on."""
+    banks: dict[str, _Bank] = {}
+    rows = db.query(SimpleFinAccountConfig).filter(
+        or_(SimpleFinAccountConfig.sync_balances.is_(True), SimpleFinAccountConfig.sync_transactions.is_(True))
+    ).all()
+    for cfg in rows:
+        name = (cfg.institution or "").strip() or cfg.account_name
+        banks.setdefault(_norm(name), _Bank(institution=re.sub(r"\s+", " ", name.strip()), configs=[])).configs.append(cfg)
+    return banks
+
+
+def _names_bank(warnings: list | None, key: str) -> bool:
+    return any(key in _norm(str(w)) for w in (warnings or []) if not str(w).endswith(RECONNECTED_SUFFIX))
+
+
+def _last_transaction(db: Session, configs: list[SimpleFinAccountConfig]) -> date | None:
+    ids = [c.local_account_id for c in configs if c.sync_transactions and c.local_account_id]
+    if not ids:
+        return None
+    return db.query(func.max(Transaction.date)).filter(Transaction.account_id.in_(ids)).scalar()
+
+
+def _warned_since(jobs: list[SyncJob], key: str) -> date | None:
+    """(a): the start of the unbroken run of completed syncs warning about this bank, once confirmed."""
+    run = []
+    for j in jobs:  # newest first
+        if j.status != "succeeded":
+            continue
+        if not _names_bank(j.warnings, key):
+            break
+        run.append(j)
+    if len(run) >= 2 and run[0].finished_at - run[-1].finished_at >= timedelta(hours=WARNED_MIN_HOURS):
+        return run[-1].finished_at.date()
+    return None
+
+
+def _frozen_since(db: Session, jobs: list[SyncJob], bank: _Bank, now: datetime) -> date | None:
+    """(b): the oldest frozen balance date among the bank's accounts, if syncs kept succeeding after it."""
+    frozen = []
+    for cfg in bank.configs:
+        if not cfg.sync_balances or not cfg.local_account_id:
+            continue
+        if not cfg.sync_transactions:
+            account_type = db.query(Account.account_type).filter(Account.id == cfg.local_account_id).scalar()
+            if account_type not in DAILY_BALANCE_TYPES:
+                continue
+        newest = db.query(func.max(BalanceSnapshot.snapshot_date)).filter(
+            BalanceSnapshot.account_id == cfg.local_account_id, BalanceSnapshot.source == PROVIDER).scalar()
+        if newest is None or (now.date() - newest).days <= STALE_BALANCE_DAYS:
+            continue
+        stale_from = newest + timedelta(days=STALE_BALANCE_DAYS)
+        if any(j.status == "succeeded" and j.finished_at.date() > stale_from for j in jobs):
+            frozen.append(newest)
+    return min(frozen) if frozen else None
+
+
+def _all_failed_since(jobs: list[SyncJob], now: datetime) -> date | None:
+    """(c): every sync since the first of an unbroken run of failures, if that run is older than ALL_FAILED_DAYS."""
+    first_failed = None
+    for j in jobs:  # newest first
+        if j.status != "failed":
+            break
+        first_failed = j
+    if first_failed is None:
+        return None
+    failing_since = first_failed.finished_at
+    return failing_since.date() if now - failing_since > timedelta(days=ALL_FAILED_DAYS) else None
+
+
+def _completed_jobs(db: Session, now: datetime) -> list[SyncJob]:
+    return (
+        db.query(SyncJob)
+        .filter(SyncJob.provider == PROVIDER, SyncJob.status.in_(("succeeded", "failed")),
+                SyncJob.finished_at.isnot(None), SyncJob.finished_at <= now)
+        .order_by(SyncJob.finished_at.desc())
+        .limit(HISTORY_JOBS)
+        .all()
+    )
+
+
+def down_links(db: Session, now: datetime | None = None) -> list[DownLink]:
+    """The configured banks whose link is down right now, with the date each went down."""
+    now = now or _utcnow()
+    banks = _banks(db)
+    if not banks:
+        return []
+    jobs = _completed_jobs(db, now)
+    out: list[DownLink] = []
+    for key, bank in banks.items():
+        found = {"warning": _warned_since(jobs, key), "frozen balance": _frozen_since(db, jobs, bank, now)}
+        found = {reason: since for reason, since in found.items() if since}
+        if found:
+            out.append(DownLink(key=key, institution=bank.institution, since=min(found.values()),
+                                syncs_transactions=bank.syncs_transactions,
+                                last_transaction=_last_transaction(db, bank.configs), reasons=sorted(found)))
+    if (since := _all_failed_since(jobs, now)) is not None:
+        every = [c for b in banks.values() for c in b.configs]
+        out.append(DownLink(key=ALL_BANKS_KEY, institution=f"every bank through {PROVIDER_LABEL}", since=since,
+                            syncs_transactions=any(b.syncs_transactions for b in banks.values()),
+                            last_transaction=_last_transaction(db, every), reasons=["all syncs failed"]))
+    return sorted(out, key=lambda d: (d.since, d.institution))
+
+
+# ── What the scheduler logs, and the record of it ────────────────────────────
+
+@dataclass
+class LinkEvent:
+    level: int
+    line: str
+
+
+def _notes(db: Session, before: datetime | None = None) -> list[tuple[datetime, dict]]:
+    """Every link_alerts note, oldest first, with the finish time of the job that carries it."""
+    q = db.query(SyncJob.finished_at, SyncJob.link_alerts).filter(
+        SyncJob.provider == PROVIDER, SyncJob.link_alerts.isnot(None), SyncJob.finished_at.isnot(None))
+    if before is not None:
+        q = q.filter(SyncJob.finished_at <= before)
+    out = []
+    for at, notes in q.order_by(SyncJob.finished_at, SyncJob.id).all():
+        out += [(at, n) for n in (notes or []) if isinstance(n, dict) and n.get("key")]
+    return out
+
+
+def record_after_scheduled_sync(db: Session, job_id: int, now: datetime | None = None) -> list[LinkEvent]:
+    """Work out the lines to log after the scheduled sync `job_id` and keep them on its row.
+
+    DOWN when a link is first reported down (or comes back down after recovering) and again once
+    REPEAT_DAYS have passed since the last DOWN line; RESTORED when a link reported down is no longer
+    down. A bank switched off in Settings while down is closed silently. Commits.
+    """
+    job = db.get(SyncJob, job_id)
+    if job is None or job.finished_at is None:
+        return []
+    now = now or job.finished_at
+    down = {d.key: d for d in down_links(db, now)}
+    configured = set(_banks(db)) | {ALL_BANKS_KEY}
+
+    last: dict[str, tuple[datetime, dict]] = {}
+    for at, note in _notes(db, before=now):
+        last[note["key"]] = (at, note)
+
+    events: list[LinkEvent] = []
+    notes: list[dict] = []
+    for key, d in down.items():
+        prev = last.get(key)
+        if prev and prev[1].get("event") == "down" and now - prev[0] < timedelta(days=REPEAT_DAYS):
+            continue
+        events.append(LinkEvent(logging.WARNING, d.log_line()))
+        notes.append({"key": key, "event": "down", "institution": d.institution, "since": d.since.isoformat(),
+                      "last_transaction": d.last_transaction.isoformat() if d.last_transaction else None,
+                      "syncs_transactions": d.syncs_transactions})
+    for key, (_at, note) in last.items():
+        if note.get("event") != "down" or key in down:
+            continue
+        if key in configured:
+            events.append(LinkEvent(logging.INFO, f"{RESTORED_PREFIX} {note.get('institution') or key}"))
+            notes.append({"key": key, "event": "restored", "institution": note.get("institution")})
+        else:
+            notes.append({"key": key, "event": "switched off", "institution": note.get("institution")})
+
+    if notes:
+        job.link_alerts = (job.link_alerts or []) + notes
+        db.commit()
+    return events
+
+
+# ── The weekly recap's warning ────────────────────────────────────────────────
+
+def problems_in_week(db: Session, start: date, end: date, now: datetime | None = None) -> list[dict]:
+    """Bank links that were down at some point from `start` to `end` (inclusive) or still are.
+
+    From the DOWN/RESTORED record plus the links down right now (which may not have been logged yet).
+    """
+    now = now or _utcnow()
+    episodes: dict[str, list[dict]] = {}
+    for at, note in _notes(db, before=now):
+        runs = episodes.setdefault(note["key"], [])
+        open_run = runs[-1] if runs and runs[-1]["until"] is None else None
+        if note.get("event") == "down":
+            if open_run is None:
+                runs.append({"institution": note.get("institution") or note["key"], "since": date.fromisoformat(note["since"]),
+                             "until": None, "last_transaction": note.get("last_transaction"),
+                             "syncs_transactions": bool(note.get("syncs_transactions"))})
+            else:
+                open_run["last_transaction"] = note.get("last_transaction") or open_run["last_transaction"]
+        elif open_run is not None:
+            open_run["until"] = at.date()
+    for d in down_links(db, now):
+        runs = episodes.setdefault(d.key, [])
+        current = {"institution": d.institution, "since": d.since, "until": None,
+                   "last_transaction": d.last_transaction.isoformat() if d.last_transaction else None,
+                   "syncs_transactions": d.syncs_transactions}
+        if runs and runs[-1]["until"] is None:
+            runs[-1].update({k: v for k, v in current.items() if k != "since"})
+        else:
+            runs.append(current)
+
+    out = []
+    for runs in episodes.values():
+        for run in runs:
+            if run["since"] > end or (run["until"] is not None and run["until"] < start):
+                continue
+            out.append(_problem(run))
+    return sorted(out, key=lambda p: (p["since"], p["institution"]))
+
+
+def _problem(run: dict) -> dict:
+    name, since, until = run["institution"], run["since"], run["until"]
+    if run["syncs_transactions"]:
+        if until is None:
+            message = (f"Spending is too low: purchases from {name} are missing since {_day(since)}, "
+                       f"because its bank link needs a new sign-in at {PROVIDER_LABEL}.")
+        else:
+            message = (f"Spending may be too low: the link to {name} was down from {_day(since)} to {_day(until)}, "
+                       f"so its purchases from those days may be missing.")
+    elif until is None:
+        message = f"Balances from {name} are out of date since {_day(since)}; its bank link needs a new sign-in at {PROVIDER_LABEL}."
+    else:
+        message = f"Balances from {name} were out of date from {_day(since)} to {_day(until)}."
+    return {
+        "institution": name,
+        "since": since.isoformat(),
+        "restored_on": until.isoformat() if until else None,
+        "still_down": until is None,
+        "last_transaction": run["last_transaction"],
+        "affects_spending": run["syncs_transactions"],
+        "message": message,
+    }

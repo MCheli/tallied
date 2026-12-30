@@ -215,10 +215,12 @@ def test_sync_all_tenants_creates_one_job_per_connected_provider():
     with patch.object(sync_scheduler, "_get_tenant_schemas", lambda: ["tenant_a", "tenant_b"]), \
          patch.object(sync_scheduler, "_tenant_has_provider_connection", lambda s, p: s == "tenant_a"), \
          patch.object(sync_scheduler, "create_job_row", lambda s, provider, trigger: (42, True)), \
-         patch.object(sync_scheduler, "run_sync_with_job", fake_run):
+         patch.object(sync_scheduler, "run_sync_with_job", fake_run), \
+         patch.object(sync_scheduler, "report_bank_links", lambda s, p, j: calls.append(("report", s, p, j))), \
+         patch.object(sync_scheduler, "refresh_company_stock", lambda s: None):
         results = asyncio.run(sync_scheduler.sync_all_tenants())
     assert results == [{"schema": "tenant_a", "provider": "simplefin", "job_id": 42}]
-    assert calls == [("tenant_a", 42, "simplefin")]
+    assert calls == [("tenant_a", 42, "simplefin"), ("report", "tenant_a", "simplefin", 42)]  # bank links after each sync
 
 
 def test_removed_providers_are_gone(client):

@@ -44,4 +44,6 @@ class SyncJob(Base):
     txn_updated: Mapped[int] = mapped_column(Integer, default=0)
     error: Mapped[str | None] = mapped_column(Text)
     warnings: Mapped[list | None] = mapped_column(JSON)  # the provider's own warnings, e.g. a bank needing re-auth
+    # BANK LINK DOWN / RESTORED lines logged after this (scheduled) sync; services/bank_link_health.py
+    link_alerts: Mapped[list | None] = mapped_column(JSON)
 
