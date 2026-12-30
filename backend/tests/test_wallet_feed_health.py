@@ -185,3 +185,82 @@ def test_taking_over_from_simplefin_closes_its_down_episode_silently(feed, caplo
     probs = bank_link_health.problems_in_week(db, today - timedelta(days=60), today)
     sf = [p for p in probs if p["kind"] == "bank link"]
     assert sf and sf[0]["still_down"] is False
+
+
+def _moved_card(feed, *, second_account=False) -> None:
+    """A card SimpleFIN stopped updating ten days before WalletFeed took it over at T0, noted as down."""
+    db = feed.db
+    link = SimpleFinLink(access_url="https://user:pass@bridge.example.com/simplefin")
+    db.add(link)
+    db.flush()
+    db.add(SimpleFinAccountConfig(simplefin_link_id=link.id, simplefin_account_id="ACT-APPLE", account_name="Claudius",
+                                  institution="Apple Card (Updated Monthly)", account_type="credit_card", sync_balances=True,
+                                  sync_transactions=True, local_account_id=CARD))
+    if second_account:  # another account at the same bank, which stays on SimpleFIN
+        db.add(SimpleFinAccountConfig(simplefin_link_id=link.id, simplefin_account_id="ACT-SAVE", account_name="Savings",
+                                      institution="Apple Card (Updated Monthly)", account_type="cash", sync_balances=True,
+                                      sync_transactions=True))
+    down = T0 - 10 * D
+    db.add(SyncJob(provider="simplefin", status="succeeded", trigger="scheduled", started_at=down, finished_at=down, link_alerts=[
+        {"key": "apple card (updated monthly)", "event": "down", "institution": "Apple Card (Updated Monthly)",
+         "since": down.date().isoformat(), "last_transaction": None, "syncs_transactions": True}]))
+    db.commit()
+
+
+def _history(feed, oldest: datetime) -> None:
+    p = feed.phone
+    txns = [p.txn(amount=-12.5, when=w.replace(tzinfo=timezone.utc)) for w in (T0 - D, T0 - 8 * D, oldest)]
+    for page in p.history(txns):
+        deliver(feed, page, T0 + timedelta(hours=1))
+
+
+def _bank_problems(feed, start: date, end: date) -> list[dict]:
+    with patch.object(bank_link_health, "_utcnow", lambda: T0 + 2 * D):
+        return [x for x in bank_link_health.problems_in_week(feed.db, start, end) if x["kind"] == "bank link"]
+
+
+def test_the_recap_drops_a_simplefin_outage_that_walletfeed_history_filled_in(feed):
+    _moved_card(feed)
+    week = (T0 - 8 * D).date(), (T0 - 2 * D).date()
+    purchase(feed, T0 + timedelta(minutes=30))  # taken over, but no history yet: still a gap
+    assert _bank_problems(feed, *week)
+    _history(feed, T0 - 40 * D)
+    assert _bank_problems(feed, *week) == []
+    with patch.object(bank_link_health, "_utcnow", lambda: T0 + 2 * D):
+        r = weekly_recap(feed.db, week[1], week[0])
+    assert r["link_problems"] == [] and r["spending_complete"]
+    mail = render(r, "https://x")
+    assert "feed is down" not in mail["html"] and "missing" not in mail["subject"]
+
+
+def test_the_recap_keeps_the_outage_when_the_history_does_not_reach_that_week(feed):
+    _moved_card(feed)
+    _history(feed, T0 - 8 * D)  # WalletFeed only goes back to the 8th day before
+    assert _bank_problems(feed, (T0 - 10 * D).date(), (T0 - 9 * D).date())
+
+
+def test_the_recap_keeps_the_outage_of_another_account_at_that_bank(feed):
+    _moved_card(feed, second_account=True)
+    _history(feed, T0 - 40 * D)
+    assert _bank_problems(feed, (T0 - 8 * D).date(), (T0 - 2 * D).date())
+
+
+def test_the_scheduled_check_writes_rows_that_are_missing(feed, caplog):
+    _history(feed, T0 - 40 * D)
+    db = feed.db
+    rows = db.execute(select(Transaction).where(Transaction.account_id == CARD)).scalars().all()
+    assert len(rows) == 3
+    gone = rows[0].id
+    db.delete(rows[0])
+    db.commit()
+    scheduled(feed, caplog, T0 + timedelta(hours=12))
+    assert db.get(Transaction, gone) is not None
+    assert len(db.execute(select(Transaction).where(Transaction.account_id == CARD)).scalars().all()) == 3
+    assert wallet_feed.restore_missing_rows(db) == 0
+
+
+def test_a_wallet_name_with_a_non_breaking_space_is_stored_plainly(feed):
+    event = feed.phone.account("account.updated")
+    event["data"]["name"] = "Apple\u00a0Card"
+    deliver(feed, event, T0 + timedelta(hours=1))
+    assert [w.name for w in wallet_feed.fed_accounts(feed.db)] == ["Apple Card"]

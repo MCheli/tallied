@@ -38,6 +38,9 @@ checks it on the same schedule (`record_wallet_feed_check`, notes on a sync_jobs
 
 The remedy is the same in both cases (open WalletFeed on the iPhone), and the lines say so.
 
+A card that moved from SimpleFIN to WalletFeed keeps its old SimpleFIN outage in the record, but the recap
+leaves that outage out for the weeks WalletFeed's history has filled in: nothing is missing from them.
+
 The lines carry the bank's name and dates only: no amounts, account numbers or credentials.
 """
 from __future__ import annotations
@@ -387,6 +390,38 @@ def record_wallet_feed_check(db: Session, now: datetime | None = None) -> list[L
 
 # ── The weekly recap's warning ────────────────────────────────────────────────
 
+def _filled_by_wallet_feed(db: Session) -> dict[str, tuple[date, date | None]]:
+    """SimpleFIN banks (by key) whose accounts all moved to WalletFeed, with the days its data covers:
+    the first day of the delivered history, and the last day (None while the feed is connected).
+
+    Only once a history send has finished; until then the old outage is still a gap. A bank with another
+    account that stays on SimpleFIN is not in here. A WalletFeed gap is reported by its own checks.
+    """
+    from app.models.wallet_feed import WalletFeedState, WalletTransaction
+    from app.services import wallet_feed
+
+    states = db.query(WalletFeedState).order_by(WalletFeedState.id).all()
+    if not any(st.history_done for st in states):
+        return {}
+    connected = any(st.disconnected_at is None for st in states)
+    heard = [st.last_event_at for st in states if st.last_event_at]
+    until = None if connected or not heard else max(heard).date()
+    configs = db.query(SimpleFinAccountConfig).all()
+    out: dict[str, tuple[date, date | None]] = {}
+    for wa in wallet_feed.fed_accounts(db):
+        first = db.query(func.min(WalletTransaction.date)).filter(
+            WalletTransaction.wallet_account_id == wa.id, WalletTransaction.deleted_at.is_(None)).scalar()
+        if first is None:
+            continue
+        moved = {(e.get("account_name"), e.get("institution") or "") for e in (wa.simplefin_taken_over or [])}
+        for name, institution in moved:
+            key = _norm(institution.strip() or name or "")
+            same_bank = [c for c in configs if _norm((c.institution or "").strip() or c.account_name) == key]
+            if key and all((c.account_name, c.institution or "") in moved for c in same_bank):
+                out[key] = (first, until)
+    return out
+
+
 def problems_in_week(db: Session, start: date, end: date, now: datetime | None = None) -> list[dict]:
     """Bank links that were down at some point from `start` to `end` (inclusive) or still are.
 
@@ -416,11 +451,16 @@ def problems_in_week(db: Session, start: date, end: date, now: datetime | None =
         else:
             runs.append(current)
 
+    filled = _filled_by_wallet_feed(db)
     out = []
     for key, runs in episodes.items():
         for run in runs:
             if run["since"] > end or (run["until"] is not None and run["until"] < start):
                 continue
+            if key in filled:
+                first, last = filled[key]
+                if first <= max(run["since"], start) and (last is None or min(run["until"] or end, end) <= last):
+                    continue  # WalletFeed has since delivered these days' purchases
             out.append(_problem(run, wallet=key.startswith(WALLET_KEY_PREFIX)))
     return sorted(out, key=lambda p: (p["since"], p["institution"]))
 
