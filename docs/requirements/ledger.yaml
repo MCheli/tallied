@@ -1809,6 +1809,8 @@ requirements:
       - "On the scheduler's 12-hour cycle (WalletFeed has no sync job), an account a live connection feeds is down when no event of any kind came for 14 days (counted from the connection while nothing has arrived), or when a payment to that card left another account (Credit Card Payment, merchant containing every significant word of the card's name) and no credit of that amount appeared on the card within 5 days. A new feed never warns on day one."
       - "The line is 'BANK LINK DOWN: <card> since <date>: purchases after <date> may be missing because WalletFeed stopped sending; open WalletFeed on the iPhone' (WARNING), once, again every 7 days, and 'BANK LINK RESTORED: <card>' once on recovery; kept on a sync_jobs row with provider walletfeed written only when there is a note. The recap box reads 'A bank or card feed is down' and its message says to open WalletFeed, not to sign in at SimpleFIN."
       - "Taking over the card from SimpleFIN closes SimpleFIN's open down episode for it silently (no RESTORED line)."
+      - "Once WalletFeed's history has arrived, the recap (page and email) leaves that old SimpleFIN outage out for every week the history covers. It stays for a week before the history begins, for a bank with another account still on SimpleFIN, and until a history send has finished."
+      - "Each scheduled check also writes the row of any live Wallet transaction of an imported account that has none; choosing an account in Settings takes the same lock as incoming events, so a history page arriving meanwhile is not left out."
     status: done
     evidence:
       - backend/tests/test_wallet_feed_health.py::test_a_new_feed_does_not_warn_and_a_silent_one_warns_once_weekly_and_recovers
@@ -1817,4 +1819,8 @@ requirements:
       - backend/tests/test_wallet_feed_health.py::test_names_card_needs_every_significant_word
       - backend/tests/test_wallet_feed_health.py::test_the_recap_says_the_feed_stopped_and_how_to_fix_it
       - backend/tests/test_wallet_feed_health.py::test_taking_over_from_simplefin_closes_its_down_episode_silently
+      - backend/tests/test_wallet_feed_health.py::test_the_recap_drops_a_simplefin_outage_that_walletfeed_history_filled_in
+      - backend/tests/test_wallet_feed_health.py::test_the_recap_keeps_the_outage_when_the_history_does_not_reach_that_week
+      - backend/tests/test_wallet_feed_health.py::test_the_recap_keeps_the_outage_of_another_account_at_that_bank
+      - backend/tests/test_wallet_feed_health.py::test_the_scheduled_check_writes_rows_that_are_missing
       - backend/tests/test_bank_link_health.py::test_the_recap_says_the_total_is_too_low_in_json_page_and_email

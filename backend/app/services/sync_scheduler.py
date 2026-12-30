@@ -436,6 +436,7 @@ def report_wallet_feed(schema: str) -> None:
 
     try:
         with tenant_session(schema) as db:
+            wallet_feed.restore_missing_rows(db)
             events = bank_link_health.record_wallet_feed_check(db)
     except ProgrammingError:
         logger.warning("WalletFeed check skipped for %s: tables missing (migration pending?)", schema)

@@ -385,6 +385,8 @@ def _finish(b: _Batch) -> None:
 
 def _wallet_account(b: _Batch, account_id: str, *, name=None, institution=None, account_type=None, currency=None) -> WalletAccount:
     db = b.db
+    if isinstance(name, str):
+        name = re.sub(r"\s+", " ", name).strip()  # Wallet writes "Apple Card" with a non-breaking space
     wa = db.get(WalletAccount, account_id)
     if wa is None:
         wa = WalletAccount(id=account_id, name=(name or "Wallet account")[:200], institution=institution,
@@ -510,10 +512,13 @@ def set_handling(db: Session, wallet_account_id: str, handling: str, local_accou
     and latest balance. Does not commit."""
     if handling not in ("existing", "new", "ignored"):
         raise ValueError("handling must be existing, new or ignored")
-    wa = db.get(WalletAccount, wallet_account_id)
+    # The same lock as incoming events: a history page stored while this runs would otherwise still see the
+    # account as undecided and leave its transactions out of Tallied.
+    _lock(db)
+    b = _Batch(db=db, now=now or _utcnow())
+    wa = db.get(WalletAccount, wallet_account_id, populate_existing=True)
     if wa is None:
         raise LookupError("No such Wallet account.")
-    b = _Batch(db=db, now=now or _utcnow())
     if handling == "ignored":
         wa.handling, wa.handling_set_by = "ignored", "owner"
         db.flush()
@@ -535,6 +540,27 @@ def set_handling(db: Session, wallet_account_id: str, handling: str, local_accou
     _import(b, wa, handling, local_account_id, by="owner")
     _finish(b)
     return wa
+
+
+def restore_missing_rows(db: Session, now: datetime | None = None) -> int:
+    """Write the row of every live Wallet transaction of an imported account that has none (a safety net the
+    scheduler runs; normally there are none). Returns how many were missing. Commits."""
+    _lock(db)
+    b = _Batch(db=db, now=now or _utcnow())
+    have = set(db.execute(select(Transaction.id).where(Transaction.id.like(TXN_PREFIX + "%"))).scalars())
+    missing = 0
+    for wa in fed_accounts(db):
+        for wt in db.execute(select(WalletTransaction).where(
+                WalletTransaction.wallet_account_id == wa.id, WalletTransaction.deleted_at.is_(None),
+                WalletTransaction.amount.isnot(None))).scalars():
+            if TXN_PREFIX + wt.id not in have:
+                _project(b, wa, wt, None)
+                missing += 1
+    if missing:
+        _finish(b)
+        logger.warning("WalletFeed: %d transactions had no row; written now", missing)
+    db.commit()
+    return missing
 
 
 def importable_accounts(db: Session, wallet_account_id: str | None = None) -> list[Account]:
