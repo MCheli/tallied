@@ -82,7 +82,7 @@ async def receive_event(request: Request, public_db: Session = Depends(get_db)):
         envelope = wallet_feed.parse_envelope(raw)
     except wallet_feed.EventRejected as e:
         logger.warning("WalletFeed event refused: %s (feed %d)", e, feed.id)
-        return _answer(400, str(e))
+        return _answer(400, "Not a WalletFeed event in webhook format version 2.")
     header_id = request.headers.get("webhook-id")
     if header_id and header_id != envelope["id"]:
         return _answer(400, "webhook-id does not match the body's id.")

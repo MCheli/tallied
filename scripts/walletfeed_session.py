@@ -74,7 +74,7 @@ class Browser:
             return json.loads(r.read() or b"null")
 
 
-def monthly_credit_card(browser: Browser) -> dict[str, float]:
+def monthly_card_totals(browser: Browser) -> dict[str, float]:
     rows = browser.call("GET", f"/api/v1/spending/monthly-trend?account_types=credit_card&from_date={SINCE}")
     return {r["month"]: round(-r["total"], 2) for r in rows}
 
@@ -90,7 +90,7 @@ def prepare() -> None:
     if urlparse(settings.database_url).hostname not in ("localhost", "127.0.0.1"):
         sys.exit("refusing: this writes test rows and needs a local database")
     browser = Browser()
-    baseline = monthly_credit_card(browser)  # Claudius' other cards, before the Apple Card exists
+    baseline = monthly_card_totals(browser)  # Claudius' other cards, before the Apple Card exists
     sc = scenario(SEED, prefix="simplefin-TRN-APPLE")
     with tenant_session(SCHEMA) as db:
         if db.get(Account, CARD) is not None:
@@ -109,7 +109,7 @@ def prepare() -> None:
             db.add(Transaction(id=r["id"], account_id=CARD, date=r["date"], amount=Decimal(str(r["amount"])),
                                merchant=r["merchant"], source="simplefin", is_recurring=False))
         db.commit()
-    with_simplefin = monthly_credit_card(browser)
+    with_simplefin = monthly_card_totals(browser)
     save({"baseline": baseline, "with_simplefin": with_simplefin, "simplefin_rows": len(sc.simplefin),
           "truth_count": len(sc.truth)})
     print(f"prepared: Apple Card with {len(sc.simplefin)} SimpleFIN rows; truth set {len(sc.truth)} transactions")
@@ -166,7 +166,7 @@ def verify() -> int:
     state = load()
     sc = scenario(SEED, prefix="simplefin-TRN-APPLE")
     browser = Browser()
-    after = monthly_credit_card(browser)
+    after = monthly_card_totals(browser)
     truth = spending_by_month(sc.truth)
     months = sorted(set(after) | set(state["baseline"]) | set(truth))
     bad = []
