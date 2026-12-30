@@ -70,6 +70,11 @@ ORDER BY spent DESC`
     <div v-else-if="recap.error.value" class="text-red-600 dark:text-red-400 text-sm">Could not load the recap: {{ recap.error.value }}</div>
 
     <div v-else-if="r" class="space-y-6">
+      <div v-if="r.link_problems.length" role="alert" data-testid="recap-link-problems"
+        class="rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-4 py-3 text-sm text-red-800 dark:text-red-300 max-w-3xl">
+        <div class="font-semibold mb-1">A bank link is down</div>
+        <p v-for="p in r.link_problems" :key="`${p.institution}-${p.since}`">{{ p.message }}</p>
+      </div>
       <p class="text-base text-gray-800 dark:text-gray-200 max-w-3xl leading-relaxed" data-testid="recap-headline">{{ r.headline }}</p>
 
       <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
@@ -81,10 +86,10 @@ ORDER BY spent DESC`
           info="Net worth at the end of Saturday minus net worth at the end of the Saturday before, each from every account's newest balance on or before that day (accounts included in net worth only). Market moves, paydowns and new vests all show here."
         />
         <MetricCard
-          label="Spent"
+          :label="r.spending_complete ? 'Spent' : 'Spent (too low)'"
           :value="compact(r.spending)"
-          :subtitle="spendDelta == null ? 'no earlier weeks' : `${spendDelta >= 0 ? '+' : '−'}${Math.abs(Math.round(spendDelta))}% vs avg ${compact(r.prior_weekly_avg)}`"
-          info="Net spending in the week: money out minus refunds, with transfers and loan or card payments left out. The average is the four weeks before this one."
+          :subtitle="!r.spending_complete ? 'a bank\'s purchases are missing' : spendDelta == null ? 'no earlier weeks' : `${spendDelta >= 0 ? '+' : '−'}${Math.abs(Math.round(spendDelta))}% vs avg ${compact(r.prior_weekly_avg)}`"
+          info="Net spending in the week: money out minus refunds, with transfers and loan or card payments left out. The average is the four weeks before this one.&lt;br&gt;&lt;br&gt;When a bank link was down in the week (the red box above), that bank's purchases are missing and the total is too low until it is signed in again at SimpleFIN."
           :sql="SQL"
           :sqlTables="['transactions']"
         />

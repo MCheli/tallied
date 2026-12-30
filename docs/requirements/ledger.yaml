@@ -1286,6 +1286,35 @@ requirements:
     notes:
       - "2026-10-30: 'Connection to Ally Bank may need attention' and 'Apple Card ... Auth required' sat in the scheduler log for weeks."
 
+  - id: SYNC-WARN-002
+    title: A dropped bank link reaches the phone and the weekly recap, not only a banner
+    job: look
+    area: connections
+    priority: p0
+    visible: true
+    done_means:
+      - "services/bank_link_health.py reports a configured bank (an account with balances or transactions on) as down when the provider's warning names it in completed syncs at least 10 hours apart (one warning, or restart syncs minutes apart, are not enough; failed syncs in between are ignored), when its newest provider balance date is more than 3 days old while syncs succeed (cash and card accounts, or any that sync transactions; a monthly mortgage is not flagged), or, for every bank, when all syncs have failed for more than 2 days. A bank switched off in Settings never counts."
+      - "After each scheduled sync the scheduler logs 'BANK LINK DOWN: <bank> since <date>: purchases after <date> are missing until it is signed in again at SimpleFIN' (WARNING) when a link is first reported down and again every 7 days, and 'BANK LINK RESTORED: <bank>' (INFO) once when it recovers. What was logged is kept on the sync_jobs row (link_alerts), so a restart does not repeat a line. The line carries the bank's name and dates only."
+      - "The weekly recap (JSON, page, email HTML and text) shows a red 'A bank link is down' box above everything else when a link was down during the week or still is, saying the spending total is too low because that bank's purchases are missing since <date>; the headline then says spending is incomplete and drops the comparison with the average, and the email subject says 'spent at least'."
+      - "The OpenSearch monitor in 83rr-poweredge turns each new BANK LINK DOWN line from tallied-scheduler into one ntfy push at priority 3."
+    status: done
+    evidence:
+      - backend/tests/test_bank_link_health.py::test_first_report_after_two_warned_syncs_twelve_hours_apart
+      - backend/tests/test_bank_link_health.py::test_a_restart_does_not_repeat_the_line_and_it_repeats_weekly
+      - backend/tests/test_bank_link_health.py::test_recovery_is_logged_once
+      - backend/tests/test_bank_link_health.py::test_a_transient_warning_or_restart_syncs_minutes_apart_are_not_reported
+      - backend/tests/test_bank_link_health.py::test_failed_syncs_in_between_do_not_break_the_run
+      - backend/tests/test_bank_link_health.py::test_a_bank_switched_off_in_settings_never_nags
+      - backend/tests/test_bank_link_health.py::test_a_frozen_balance_date_while_syncs_succeed_is_reported
+      - backend/tests/test_bank_link_health.py::test_all_syncs_failing_for_two_days_is_reported_for_every_bank
+      - backend/tests/test_bank_link_health.py::test_the_recap_says_the_total_is_too_low_in_json_page_and_email
+      - backend/tests/test_sync_scheduler.py::test_sync_all_tenants_creates_one_job_per_connected_provider
+      - artifacts/screens/recap-link-down/desktop.png
+      - artifacts/screens/recap-link-down/mobile.png
+    notes:
+      - "2026-12-30: the recap-link-down screenshots are the tour's recap captures with the Claudius seed plus, in the local database only, a SimpleFIN link for his American Express card whose last 9 days of syncs carried 'may need attention. Auth required' (the seed itself has no bank link, so the demo and the plain tour stay unchanged)."
+      - "2026-12-30: a card's link asked for a new sign-in on 166 of 177 syncs for months; the dashboard banner (SYNC-WARN-001) was not enough and its purchases were missing from every spending total."
+
   - id: LOOK-NW-004
     title: Vested company shares count in net worth and liquid net worth
     job: look

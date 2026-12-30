@@ -48,10 +48,22 @@ def render(r: dict, base_url: str, pace: dict | None = None) -> dict:
     label = week_label(r["week_start"], r["week_end"])
     link = f"{base_url.rstrip('/')}/recap?week={r['week_start']}"
     nw = r["net_worth_change"]
-    subject = f"Weekly recap {label}: spent {usd(r['spending'])}" + (f", net worth {_signed(nw)}" if nw is not None else "")
+    complete = r.get("spending_complete", True)
+    spent_word = "spent" if complete else "spent at least"
+    subject = (f"Weekly recap {label}: {spent_word} {usd(r['spending'])}" + ("" if complete else " (a bank is missing)")
+               + (f", net worth {_signed(nw)}" if nw is not None else ""))
+    problems = r.get("link_problems") or []
+    problems_html = "".join(
+        f'<p style="margin:0 0 6px;font-size:14px;line-height:1.4">{escape(p["message"])}</p>' for p in problems
+    )
+    if problems_html:
+        problems_html = (f'<div style="border:1px solid {BAD};background:#fef2f2;border-radius:8px;padding:10px 12px;'
+                         f'margin:0 0 16px;color:{BAD}"><div style="font-weight:700;margin-bottom:4px">A bank link is down</div>'
+                         f'{problems_html}</div>')
 
     stats = [
-        ("Spent", usd(r["spending"]), f"4-week avg {usd(r['prior_weekly_avg'])}", INK),
+        ("Spent" if complete else "Spent (too low)", usd(r["spending"]),
+         f"4-week avg {usd(r['prior_weekly_avg'])}" if complete else "a bank's purchases are missing", INK if complete else BAD),
         ("Net worth", _signed(nw) if nw is not None else "—",
          f"now {usd(r['net_worth_end'])}" if r["net_worth_end"] is not None else "", GOOD if (nw or 0) >= 0 else BAD),
         ("Income", usd(r["income"]), "paychecks, interest", INK),
@@ -85,6 +97,7 @@ def render(r: dict, base_url: str, pace: dict | None = None) -> dict:
         f'<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;max-width:560px;margin:0 auto;padding:16px;color:{INK}">'
         f'<div style="color:{MUTED};font-size:12px;text-transform:uppercase;letter-spacing:.05em">Tallied · Weekly recap</div>'
         f'<h1 style="font-size:20px;margin:4px 0 12px">{escape(label)}</h1>'
+        + problems_html +
         f'<p style="font-size:15px;line-height:1.5;margin:0 0 16px">{escape(r["headline"])}</p>'
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="6" style="border-collapse:separate"><tr>{stat_cells}</tr></table>'
         + chart_html
@@ -98,7 +111,8 @@ def render(r: dict, base_url: str, pace: dict | None = None) -> dict:
     )
 
     lines = [f"Weekly recap {label}", "", r["headline"], "",
-             f"Spent: {usd(r['spending'])} (4-week avg {usd(r['prior_weekly_avg'])})",
+             f"Spent: {usd(r['spending'])} (4-week avg {usd(r['prior_weekly_avg'])})" if complete
+             else f"Spent: {usd(r['spending'])} (too low: a bank's purchases are missing)",
              f"Net worth: {_signed(nw) if nw is not None else '—'}", f"Income: {usd(r['income'])}"]
     for title, items in (("Where it went", [(c["category"], usd(c["total"])) for c in r["categories"]]),
                          ("Largest purchases", [(t["merchant"], usd(t["amount"])) for t in r["largest"]]),
@@ -109,6 +123,8 @@ def render(r: dict, base_url: str, pace: dict | None = None) -> dict:
     lines += ["", link]
     if pace is not None:
         lines[7:7] = [f"Spending this month: {pace_caption(pace)}"]
+    if problems:
+        lines[1:1] = ["", "A BANK LINK IS DOWN"] + [p["message"] for p in problems]
     return {"subject": subject, "html": html, "text": "\n".join(lines), "week_start": r["week_start"],
             "chart_png": chart_png, "chart_cid": CHART_CID if chart_png else None}
 

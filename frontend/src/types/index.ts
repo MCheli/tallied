@@ -159,7 +159,20 @@ export interface WeeklyRecap {
   uncategorized: number
   upcoming_bills: { merchant: string; category: string; date: string; amount: number }[]
   upcoming_vests: { date: string; shares: number; est_value: number }[]
+  link_problems: RecapLinkProblem[]
+  spending_complete: boolean
   headline: string
+}
+
+/** A bank link down during the recap's week or still down (backend services/bank_link_health.py). */
+export interface RecapLinkProblem {
+  institution: string
+  since: string
+  restored_on: string | null
+  still_down: boolean
+  last_transaction: string | null
+  affects_spending: boolean
+  message: string
 }
 
 // ── Planning ──
