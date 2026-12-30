@@ -2,7 +2,8 @@
 
 - `latest_balances(db)` returns the newest snapshot per active account, deduplicated
   when two sources wrote the same account on the same day (the (account, date, source)
-  uniqueness allowed that; the old max-date join summed both rows).
+  uniqueness allowed that; the old max-date join summed both rows). On such a day the
+  WalletFeed figure wins: it is live, while the other source is the one it replaced.
 - `record_balance(db, ...)` is how other pages (Property valuation, 401(k) statement
   import) push their figure into net worth and Planning instead of keeping a
   parallel number (decision D2).
@@ -14,7 +15,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.models.account import Account
@@ -56,12 +57,12 @@ def latest_balances(db: Session, *, on_or_before: date | None = None) -> list[La
             (BalanceSnapshot.account_id == Account.id) & (BalanceSnapshot.snapshot_date == latest_sub.c.max_date),
         )
         .where(Account.is_active.is_(True))
-        .order_by(Account.id, BalanceSnapshot.id.desc())
+        .order_by(Account.id, case((BalanceSnapshot.source == "walletfeed", 0), else_=1), BalanceSnapshot.id.desc())
     )
     out: dict[str, LatestBalance] = {}
     for acct_id, name, group, acct_type, include_nw, _snap_id, balance, snap_date in db.execute(stmt).all():
         if acct_id in out:
-            continue  # a later-inserted row for the same day already won
+            continue  # a WalletFeed row, else the later-inserted row, for the same day already won
         out[acct_id] = LatestBalance(
             account_id=acct_id, name=name, display_group=group or "", account_type=acct_type,
             include_in_nw=bool(include_nw), balance=float(balance) if balance is not None else 0.0,

@@ -202,8 +202,8 @@ def test_the_recap_says_the_total_is_too_low_in_json_page_and_email(bridge, capl
 
     mail = render(r, "https://money.example.com")
     assert "spent at least" in mail["subject"]
-    assert "A bank link is down" in mail["html"] and "purchases from Example Card are missing since" in mail["html"]
-    assert mail["html"].index("A bank link is down") < mail["html"].index(r["headline"].split(":")[0])  # near the top
+    assert "A bank or card feed is down" in mail["html"] and "purchases from Example Card are missing since" in mail["html"]
+    assert mail["html"].index("A bank or card feed is down") < mail["html"].index(r["headline"].split(":")[0])  # near the top
     text_lines = mail["text"].splitlines()
     assert text_lines[2] == "A BANK LINK IS DOWN" and text_lines[3] == p["message"]
 
@@ -228,7 +228,7 @@ def test_a_healthy_week_keeps_the_ordinary_headline(bridge, caplog, db_session):
     r = weekly_recap(db_session, (T0 + 13 * H).date(), T0.date(), now=T0 + 13 * H)
     assert r["link_problems"] == [] and r["spending_complete"] is True
     assert "incomplete" not in r["headline"]
-    assert "A bank link is down" not in render(r, "https://x")["html"]
+    assert "A bank or card feed is down" not in render(r, "https://x")["html"]
 
 
 def test_the_reconnect_note_is_not_a_warning_about_the_bank():

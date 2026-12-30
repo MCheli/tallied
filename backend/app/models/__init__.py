@@ -31,4 +31,12 @@ from app.models.sync_job import SyncJob
 from app.models.tenant import Tenant, TenantMembership
 from app.models.transaction import Transaction
 from app.models.user import User
+from app.models.wallet_feed import (
+    WalletAccount,
+    WalletClaim,
+    WalletEvent,
+    WalletFeed,
+    WalletFeedState,
+    WalletTransaction,
+)
 from app.models.webhook import WebhookSubscription

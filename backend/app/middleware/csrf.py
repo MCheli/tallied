@@ -9,7 +9,10 @@ Not checked:
 - requests with X-API-Key: no cookie is involved, and a browser cannot add that header cross-origin
   without a CORS preflight, which CORSMiddleware answers only for the allowed origins;
 - requests with neither Origin nor Referer: browsers always send Origin on a cross-origin POST, so
-  only non-browser clients (the email worker, curl, tests) arrive without both.
+  only non-browser clients (the email worker, curl, tests) arrive without both;
+- the WalletFeed webhook (POST /api/v1/wallet-feed/events): the iPhone app authenticates with a bearer
+  token in Authorization, which a browser cannot add cross-origin without a preflight, and no cookie
+  is read there.
 """
 import logging
 from urllib.parse import urlsplit
@@ -22,6 +25,7 @@ from app.config import settings
 logger = logging.getLogger("tallied")
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+BEARER_ONLY_PATHS = {"/api/v1/wallet-feed/events", "/wallet-feed/events"}
 
 
 def _origin_of(url: str) -> str | None:
@@ -48,7 +52,7 @@ class OriginCheckMiddleware:
             await self.app(scope, receive, send)
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope["headers"]}
-        if "x-api-key" in headers:
+        if "x-api-key" in headers or scope.get("path") in BEARER_ONLY_PATHS:
             await self.app(scope, receive, send)
             return
         source = headers.get("origin") or headers.get("referer")

@@ -18,6 +18,24 @@ const showRefresh = ref(false)
 const refreshToken = ref('')
 const refreshing = ref(false)
 const rowError = ref<Record<number, string>>({})
+// Accounts WalletFeed feeds (Settings → Apple Card): SimpleFIN is switched off for them and the scheduler keeps it off.
+const walletFed = ref<Record<string, string>>({})
+
+async function loadWalletFed() {
+  try {
+    const wf = await api.walletFeed.status()
+    walletFed.value = wf.connected
+      ? Object.fromEntries(wf.accounts.filter(a => (a.handling === 'existing' || a.handling === 'new') && a.local_account_id)
+        .map(a => [a.local_account_id as string, a.name]))
+      : {}
+  } catch {
+    walletFed.value = {}  // the table still works; it just cannot say which rows WalletFeed has taken over
+  }
+}
+
+function fedBy(cfg: SimpleFinAccountConfig): string | null {
+  return cfg.local_account_id ? walletFed.value[cfg.local_account_id] ?? null : null
+}
 
 function say(text: string, error = false) {
   message.value = text
@@ -39,7 +57,7 @@ async function loadStatus() {
 async function loadAccounts() {
   loading.value = true
   try {
-    const [cfgs, types] = await Promise.all([api.simplefin.accounts(), api.simplefin.accountTypes()])
+    const [cfgs, types] = await Promise.all([api.simplefin.accounts(), api.simplefin.accountTypes(), loadWalletFed()])
     accounts.value = cfgs
     accountTypes.value = types
   } catch (e) {
@@ -269,6 +287,7 @@ const selectClass = 'px-2 py-1 text-xs rounded border border-gray-300 dark:borde
               <tr v-for="cfg in accounts" :key="cfg.id">
                 <td class="px-5 py-2 text-gray-900 dark:text-white max-w-[14rem]">
                   <div class="min-w-0 truncate" :title="cfg.account_name">{{ cfg.account_name }}</div>
+                  <div v-if="fedBy(cfg)" class="text-indigo-600 dark:text-indigo-400 text-[11px] mt-0.5">Fed by WalletFeed ({{ fedBy(cfg) }}, Apple Card tab)</div>
                   <div v-if="rowError[cfg.id]" class="text-red-500 text-[11px] mt-0.5">{{ rowError[cfg.id] }}</div>
                 </td>
                 <td class="px-3 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ cfg.institution || '—' }}</td>
@@ -280,10 +299,10 @@ const selectClass = 'px-2 py-1 text-xs rounded border border-gray-300 dark:borde
                 </td>
                 <td class="px-3 py-2 text-gray-500 dark:text-gray-400 whitespace-nowrap">{{ groupFor(cfg.account_type) }}</td>
                 <td class="px-3 py-2 text-center">
-                  <input type="checkbox" :checked="cfg.sync_balances" @change="onToggle(cfg, 'sync_balances', $event)" class="rounded text-indigo-600" />
+                  <input type="checkbox" :checked="cfg.sync_balances" :disabled="!!fedBy(cfg)" @change="onToggle(cfg, 'sync_balances', $event)" class="rounded text-indigo-600 disabled:opacity-40" />
                 </td>
                 <td class="px-3 py-2 text-center">
-                  <input type="checkbox" :checked="cfg.sync_transactions" @change="onToggle(cfg, 'sync_transactions', $event)" class="rounded text-indigo-600" />
+                  <input type="checkbox" :checked="cfg.sync_transactions" :disabled="!!fedBy(cfg)" @change="onToggle(cfg, 'sync_transactions', $event)" class="rounded text-indigo-600 disabled:opacity-40" />
                 </td>
               </tr>
             </tbody>

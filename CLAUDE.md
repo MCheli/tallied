@@ -63,7 +63,7 @@ docs/                                see "Read first"
 
 ## Multi-tenancy in one paragraph
 
-`public` holds platform tables (`users`, `tenants`, `tenant_memberships`, `api_keys`, `api_usage_logs`, `db_credentials`, `webhook_subscriptions`, `audit_logs`, `email_forwarding_addresses`); every other model lives in each tenant's schema. `get_tenant_context` reads the JWT cookie or `X-API-Key`; `get_tenant_db` sets `search_path` per request and re-applies it on every transaction; the pool checkout listener resets it to `public`. Any code needing a tenant session outside a request uses the same helper. Details and the migration template are in `docs/ARCHITECTURE.md`.
+`public` holds platform tables (`users`, `tenants`, `tenant_memberships`, `api_keys`, `api_usage_logs`, `db_credentials`, `webhook_subscriptions`, `audit_logs`, `email_forwarding_addresses`, `wallet_feeds`); every other model lives in each tenant's schema. `get_tenant_context` reads the JWT cookie or `X-API-Key`; `get_tenant_db` sets `search_path` per request and re-applies it on every transaction; the pool checkout listener resets it to `public`. Any code needing a tenant session outside a request uses the same helper. Details and the migration template are in `docs/ARCHITECTURE.md`.
 
 ## Test persona: Claudius Banks
 

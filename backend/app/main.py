@@ -206,6 +206,7 @@ from app.api import (
     tenants,
     transactions,
     trends,
+    wallet_feed,
     webhooks,
 )
 
@@ -235,6 +236,7 @@ v1 = FastAPI(
         {"name": "schema", "description": "Database schema introspection and SQL runner"},
         {"name": "webhooks", "description": "Webhook subscription management for event delivery"},
         {"name": "email-import", "description": "Email receipt import and forwarding address management"},
+        {"name": "wallet-feed", "description": "Apple Card from the iPhone (WalletFeed webhooks) and its Settings"},
     ],
 )
 v1.add_middleware(SessionMiddleware, secret_key=settings.secret_key, same_site="lax", https_only=not settings.dev_mode)
@@ -312,6 +314,7 @@ v1.include_router(webhooks.router)
 v1.include_router(platform_admin.router)
 v1.include_router(email_import.router)
 v1.include_router(email_forwarding.router)
+v1.include_router(wallet_feed.router)  # bearer-token webhook + Settings tab (tenant-scoped)
 
 
 @v1.get("/health")

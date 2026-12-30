@@ -45,7 +45,7 @@ docs/           PRODUCT.md, this file, CONTRIBUTING-FEATURES.md, DEPLOYING.md, r
 
 Tallied is a household app, but it was built multi-tenant and that structure stays because it is what isolates data and what the deployment runs. It must keep working; it is not a place to add features.
 
-- `public` holds the platform tables listed in `tenant_service.PLATFORM_TABLES`: `users`, `tenants`, `tenant_memberships`, `api_keys`, `api_usage_logs`, `db_credentials`, `webhook_subscriptions`, `audit_logs`, `email_forwarding_addresses`, `alembic_version`.
+- `public` holds the platform tables listed in `tenant_service.PLATFORM_TABLES`: `users`, `tenants`, `tenant_memberships`, `api_keys`, `api_usage_logs`, `db_credentials`, `webhook_subscriptions`, `audit_logs`, `email_forwarding_addresses`, `wallet_feeds`, `alembic_version`.
 - Every other model lives in each tenant's schema (`tenant_<8 hex>`), created by `create_tenant_schema()` with `Base.metadata.create_all` at tenant creation. Existing tenants only change through migrations.
 - A request's tenant comes from the JWT cookie `tallied_token` or an `X-API-Key` header (`get_tenant_context`). `get_tenant_db` opens a session with `search_path = "<tenant>", public` and re-applies it on every new transaction. The pool `checkout` listener in `database.py` resets `search_path` to `public` so nothing leaks between requests.
 - Code that needs a tenant session outside a request (scheduler, email webhook, seed) must use the same helper, not its own `SET search_path`. A single `SET` is undone by the checkout reset after the next commit; this bit the seed in October 2026.
@@ -69,9 +69,10 @@ Data enters through these paths only (details and current status in `PRODUCT.md`
 
 1. **Unified AI import** (`api/import_unified.py`, `components/import/ImportModal.vue`): upload → AI extraction → review → confirm. Nothing is written until confirm.
 2. **Provider sync** (`services/providers/`, `services/sync_scheduler.py`): a provider turns its stored, encrypted credential into a `ProviderSnapshot`; one generic loop upserts accounts, balance snapshots and transactions and finalizes the `sync_jobs` row. SimpleFIN is the only provider today.
-3. **Email receipts** (`workers/email-receipt`, `api/email_import.py`): a forwarded receipt becomes one transaction.
-4. **Manual edits** from Settings and the page-level forms (accounts, income records, vehicles, property, plans).
-5. **The seed** (`scripts/seed_test_data.py --reset`), which builds the Claudius tenant from `fixtures/`.
+3. **WalletFeed** (`api/wallet_feed.py`, `services/wallet_feed.py`): the iPhone pushes Apple Card events; each is applied and committed before the 200. Its Wallet accounts, transactions (latest state and tombstones), takeovers of existing rows and applied event ids live in the tenant schema; the dropped-feed check runs on the scheduler's cycle (`bank_link_health.record_wallet_feed_check`).
+4. **Email receipts** (`workers/email-receipt`, `api/email_import.py`): a forwarded receipt becomes one transaction.
+5. **Manual edits** from Settings and the page-level forms (accounts, income records, vehicles, property, plans).
+6. **The seed** (`scripts/seed_test_data.py --reset`), which builds the Claudius tenant from `fixtures/`.
 
 Every write goes through a service function; route handlers do not contain business logic. No `except Exception: pass`: every swallowed exception is logged with context.
 
@@ -148,6 +149,7 @@ AI paths are tested with recorded responses, never with live calls in CI. `fixtu
 - Secrets only in environment variables (`backend/.env` locally, the server's env in production). Never in code, fixtures or docs.
 - Provider credentials (SimpleFIN access URL, anything similar) are encrypted at rest with `FINANCE_CREDENTIAL_KEY`.
 - Inbound webhooks (email receipts) verify a shared secret with a constant-time compare and identify the tenant from something the sender cannot forge: the SMTP envelope sender, accepted by the email worker only when Cloudflare recorded SPF pass for it, or DKIM pass for its domain on a message whose `From:` is that same address (`workers/email-receipt/src/auth.ts`).
+- The WalletFeed webhook finds its tenant from the HMAC of the bearer token in `Authorization` (never from the URL, never logged), optionally checks the Standard Webhooks signature with an encrypted secret, and never answers 410.
 - Outbound requests to user-supplied URLs (webhooks) refuse private and link-local addresses.
 - Dev mode refuses to start against a non-local database. Production refuses to start with default secrets.
 - Rate limiting covers login and every authenticated route, not only API keys.

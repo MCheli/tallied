@@ -30,6 +30,7 @@ PLATFORM_TABLES = {
     "audit_logs",
     "alembic_version",
     "email_forwarding_addresses",
+    "wallet_feeds",
 }
 
 
