@@ -12,7 +12,8 @@ Isolation is enforced by Postgres, not by parsing:
   role's default);
 - the transaction is READ ONLY and has a statement timeout (both also role defaults);
 - the query runs as a subquery under the runner's own LIMIT (MAX_ROWS), whatever LIMIT it carries,
-  and its rows are only sent while they add up to at most MAX_RESULT_BYTES;
+  and its rows are only sent while they add up to at most MAX_RESULT_BYTES. EXPLAIN cannot be a
+  subquery, so its plan is measured once fetched and refused above the same limit;
 - queries may not call functions that change settings or run SQL passed as a string,
   nor use Unicode-escaped identifiers (defence in depth).
 
@@ -30,6 +31,7 @@ from __future__ import annotations
 import base64
 import functools
 import hashlib
+import json
 import logging
 import re
 import threading
@@ -259,20 +261,39 @@ def _execute(conn: Connection, sql: str, shown: str) -> dict:
     return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
 
 
+def _reject_if_too_large(size: int, advice: str) -> None:
+    if size > MAX_RESULT_BYTES:
+        raise QueryRejected(
+            f"Result too large ({size / 1_000_000:.1f} MB; the limit is {MAX_RESULT_BYTES // 1_000_000} MB). "
+            + advice
+        )
+
+
+def plan_bytes(rows: list) -> int:
+    """The size of an EXPLAIN result as text: plan lines (TEXT, YAML, XML) are strings; FORMAT JSON
+    arrives already parsed, so it is measured as JSON again."""
+    return sum(
+        len(v.encode()) if isinstance(v, str) else len(json.dumps(v, default=str).encode())
+        for row in rows for v in row if v is not None
+    )
+
+
 def _execute_sized(conn: Connection, sql: str, shown: str) -> dict:
     """PostgreSQL: run `sql` under the row cap and the result size cap. Raises QueryRejected when the
-    result is larger than MAX_RESULT_BYTES. EXPLAIN returns a plan, not the rows, and runs as written."""
+    result is larger than MAX_RESULT_BYTES. EXPLAIN returns a plan, not rows, and cannot be a subquery, so
+    it runs as written and its plan is measured here: VERBOSE output lists repeat at every plan node and can
+    reach tens of MB from a query of a few hundred KB within the statement timeout. The plan is in this
+    process until it is measured, bounded by what the server can write before the timeout."""
     if sql.split(None, 1)[0].upper() == "EXPLAIN":
-        return _execute(conn, sql, shown)
+        columns, fetched = _fetch(conn, sql)
+        _reject_if_too_large(plan_bytes(fetched), "Leave out VERBOSE or explain a smaller query.")
+        rows = [dict(zip(columns, row)) for row in fetched]
+        return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
     # The size is read by position: the query may have a column with the size column's name.
     columns, fetched = _fetch(conn, sized_sql(sql))
     columns = columns[1:]
     size = int(fetched[0][0] or 0) if fetched else 0
-    if size > MAX_RESULT_BYTES:
-        raise QueryRejected(
-            f"Result too large ({size / 1_000_000:.1f} MB; the limit is {MAX_RESULT_BYTES // 1_000_000} MB). "
-            "Select fewer rows or columns."
-        )
+    _reject_if_too_large(size, "Select fewer rows or columns.")
     rows = [dict(zip(columns, row[1:])) for row in fetched] if size else []
     return {"columns": columns, "rows": rows, "row_count": len(rows), "query": shown}
 
