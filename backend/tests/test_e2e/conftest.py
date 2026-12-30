@@ -177,7 +177,8 @@ def e2e_setup(pg_engine, test_schema_name, test_user_email):
                 "DELETE FROM api_keys WHERE user_id IN "
                 "(SELECT id FROM users WHERE email = :email)"
             ), {"email": test_user_email})
-            for table in ("api_usage_logs", "db_credentials", "webhook_subscriptions", "email_forwarding_addresses"):
+            for table in ("api_usage_logs", "db_credentials", "webhook_subscriptions", "email_forwarding_addresses",
+                          "wallet_feeds"):
                 db.execute(text(
                     f"DELETE FROM {table} WHERE tenant_id IN (SELECT id FROM tenants WHERE schema_name = :schema)"
                 ), {"schema": test_schema_name})
@@ -384,7 +385,8 @@ def second_tenant_setup(pg_engine, e2e_setup):
                 "DELETE FROM api_keys WHERE user_id IN "
                 "(SELECT id FROM users WHERE email = :email)"
             ), {"email": email2})
-            for table in ("api_usage_logs", "db_credentials", "webhook_subscriptions", "email_forwarding_addresses"):
+            for table in ("api_usage_logs", "db_credentials", "webhook_subscriptions", "email_forwarding_addresses",
+                          "wallet_feeds"):
                 db.execute(text(
                     f"DELETE FROM {table} WHERE tenant_id IN (SELECT id FROM tenants WHERE schema_name = :schema)"
                 ), {"schema": schema2})

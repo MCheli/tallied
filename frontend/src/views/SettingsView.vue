@@ -1,21 +1,28 @@
 <script setup lang="ts">
 import { ref, defineAsyncComponent, type Component } from 'vue'
+import { useRoute } from 'vue-router'
 
 // Each tab is loaded only when first activated, so opening Settings fires the
 // loaders of one tab, not of all of them.
-type TabKey = 'accounts' | 'income' | 'simplefin' | 'email' | 'import'
+type TabKey = 'accounts' | 'income' | 'simplefin' | 'apple-card' | 'email' | 'import'
 
 const tabs: { key: TabKey; label: string; component: Component }[] = [
   { key: 'accounts', label: 'Accounts', component: defineAsyncComponent(() => import('../components/settings/AccountsTab.vue')) },
   { key: 'income', label: 'Income', component: defineAsyncComponent(() => import('../components/settings/IncomeTab.vue')) },
   { key: 'simplefin', label: 'SimpleFIN', component: defineAsyncComponent(() => import('../components/settings/SimpleFinTab.vue')) },
+  { key: 'apple-card', label: 'Apple Card', component: defineAsyncComponent(() => import('../components/settings/AppleCardTab.vue')) },
   { key: 'email', label: 'Email Receipts', component: defineAsyncComponent(() => import('../components/settings/EmailTab.vue')) },
   { key: 'import', label: 'Import History', component: defineAsyncComponent(() => import('../components/settings/ImportHistoryTab.vue')) },
 ]
 
 const STORAGE_KEY = 'settings-tab'
 
+const route = useRoute()
+
 function readSavedTab(): TabKey {
+  // /settings?tab=apple-card opens that tab (a link from elsewhere, or the screenshot tour)
+  const asked = typeof route?.query.tab === 'string' ? route.query.tab : ''
+  if (tabs.some(t => t.key === asked)) return asked as TabKey
   try {
     const saved = localStorage.getItem(STORAGE_KEY)
     if (saved && tabs.some(t => t.key === saved)) return saved as TabKey

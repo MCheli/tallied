@@ -1705,3 +1705,116 @@ requirements:
       - backend/tests/test_data_rules.py::test_price_history_prefers_stored_prices_and_survives_yahoo_failing
       - backend/tests/test_data_rules.py::test_price_history_validates_symbol
       - artifacts/screens/rsu/desktop.png
+
+  - id: FEED-WALLET-001
+    title: Apple Card arrives from the iPhone through WalletFeed webhooks, authenticated and saved before the answer
+    job: feed
+    area: connections
+    priority: p0
+    done_means:
+      - "POST /api/v1/wallet-feed/events accepts WalletFeed's format version 2 (walletfeed.app/docs/webhooks). The tenant is found by the HMAC of the bearer token in Authorization (a random 256-bit token Tallied makes; only its hash is stored, in public.wallet_feeds); a missing, wrong or revoked token, or one in the URL, is 401, and the token never appears in a log line. With the optional whsec_ signing secret saved (encrypted), every event must carry a valid Standard Webhooks signature no older than 5 minutes."
+      - "Each event is applied and committed with its id in one transaction (an advisory lock serializes events) before the 200; a repeated id is skipped with 200; a failure answers 503 with Retry-After so WalletFeed retries; an unknown event type and livemode false (Send Test) are 200, and a test changes nothing but the 'test received' time. Never 410. Bodies over 1 MB are 413; 3,600 events an hour per connection (five years of history is about 20 pages), 429 with Retry-After beyond; the cross-origin check does not apply to this bearer-only path; the demo refuses it like every write."
+      - "Transactions upsert by their Wallet UUID (local id walletfeed-<UUID>): an event older than the version stored is ignored, a deleted transaction (also one deleted before it was created) never comes back, created/updated/deleted/backfilled (history and catch_up), balance.updated and account.* are handled."
+    status: done
+    evidence:
+      - backend/tests/test_wallet_feed.py::test_send_test_changes_nothing_but_the_test_time
+      - backend/tests/test_wallet_feed.py::test_missing_wrong_or_revoked_token_is_401_and_never_410
+      - backend/tests/test_wallet_feed.py::test_replacing_the_key_stops_the_old_one_and_status_never_shows_it
+      - backend/tests/test_wallet_feed.py::test_connect_answers_the_authorization_once
+      - backend/tests/test_wallet_feed.py::test_signature_is_checked_once_a_secret_is_saved
+      - backend/tests/test_wallet_feed.py::test_body_size_limit_rate_limit_and_csrf
+      - backend/tests/test_wallet_feed.py::test_history_of_years_does_not_trip_the_rate_limit
+      - backend/tests/test_wallet_feed.py::test_a_failure_answers_503_so_walletfeed_retries
+      - backend/tests/test_wallet_feed.py::test_demo_mode_refuses_events
+      - backend/tests/test_wallet_feed.py::test_every_event_type
+      - backend/tests/test_wallet_feed.py::test_a_repeated_event_is_skipped
+      - backend/tests/test_wallet_feed.py::test_an_older_version_does_not_overwrite_a_newer_one
+      - backend/tests/test_wallet_feed.py::test_a_late_event_does_not_bring_a_deleted_transaction_back
+      - backend/tests/test_e2e/test_wallet_feed_pg.py::test_history_lands_in_the_tokens_own_schema_and_matches_simplefin_rows
+      - docs/research/walletfeed.md
+    notes:
+      - "2026-12-30: SimpleFIN keeps Apple Card signed in for about 3 days and then only sees closed statements, so most Apple Card purchases were missing from spending. WalletFeed replaces the Apple Card part of SimpleFIN only."
+
+  - id: FEED-WALLET-002
+    title: WalletFeed takes over the Apple Card account from SimpleFIN without counting anything twice
+    job: feed
+    area: connections
+    priority: p0
+    done_means:
+      - "A liability Wallet account whose normalised name is contained in exactly one active credit-card account's name or institution adopts it; with none Tallied creates the account; with several it waits for a choice. Apple Cash and Savings are recorded but not imported until chosen in Settings; their transactions and balance are kept and imported then."
+      - "Adopting an account a SimpleFIN config feeds switches that config's balances and transactions off in the same transaction; the scheduler keeps every config for that account, or with the same name and institution (a reconnect under a new id, or configured again by Connect), off and writes nothing for it while the connection is live."
+      - "A WalletFeed transaction takes over an unclaimed non-WalletFeed row on the same account with the same amount within 5 days (the row keeps a category set by hand, by a receipt or by a rule) instead of adding a second row. The pairing is solved for all transactions of that account and amount together (most pairs, then closest dates, then merchant), so any arrival order gives the same rows; with the Claudius-style truth set of two years in random page and event orders, every month's spending equals the truth, no row is lost or doubled, equal charges on one day get one row each."
+      - "After the history finishes, SimpleFIN rows inside the covered dates that nothing took over are counted in Settings and kept. A reissued charge (deleted removed + created, either order) keeps its hand-set category."
+    status: done
+    evidence:
+      - backend/tests/test_wallet_feed.py::test_apple_card_adopts_the_simplefin_card_and_simplefin_never_writes_to_it_again
+      - backend/tests/test_wallet_feed.py::test_two_matching_card_accounts_wait_for_a_choice
+      - backend/tests/test_wallet_feed.py::test_apple_cash_and_savings_are_not_imported_until_chosen
+      - backend/tests/test_wallet_feed.py::test_history_over_existing_simplefin_rows_in_any_order_counts_every_purchase_once
+      - backend/tests/test_wallet_feed.py::test_matching_is_the_same_in_any_order_and_one_to_one
+      - backend/tests/test_wallet_feed.py::test_a_reissued_charge_keeps_its_hand_set_category_in_either_order
+      - backend/tests/test_wallet_feed.py::test_leftover_simplefin_rows_are_reported_after_the_history_and_kept
+      - scripts/walletfeed_session.py
+    notes:
+      - "2026-12-30: scripts/walletfeed_session.py against the real server, Postgres and the Claudius seed (local database only): 176 SimpleFIN Apple Card rows, then Send Test, 7 history pages (699 transactions over two years) with 40 live events in between, balances and Apple Cash; all 54 events 200, a repeat skipped, 176 of 176 rows taken over, 0 leftovers, and every month's credit-card spending equal to the other cards plus the Apple Card truth set to the cent."
+
+  - id: FEED-WALLET-003
+    title: WalletFeed amounts keep their meaning in spending, income and net worth
+    job: feed
+    area: connections
+    priority: p0
+    done_means:
+      - "Signs are WalletFeed's. A positive card transaction whose FinanceKit type is not refund, adjustment, fee or interest is a card payment (Credit Card Payment, Transfers, category_source walletfeed:payment): never spending or income. Refunds get a spending category (WalletFeed's, else the merchant's last purchase on the account, else Shopping) so they net spending."
+      - "Merchant rules come first; only an uncategorised row gets the fallback from WalletFeed's category and MCC to categories Tallied already uses (category_source walletfeed), which a new rule re-derives."
+      - "The date is the purchase date (transacted_at) in the household's time zone (TZ), unchanged when the charge posts; pending charges count like SimpleFIN's, update in place when they post, and a declined one is removed."
+      - "balance.updated's booked amount becomes a balance snapshot (source walletfeed) on its as_of day, only if as_of is not older than the stored one; on a day with a SimpleFIN snapshot too, net worth reads the WalletFeed one."
+    status: done
+    evidence:
+      - backend/tests/test_wallet_feed.py::test_refunds_net_spending_and_card_payments_are_neither_spending_nor_income
+      - backend/tests/test_wallet_feed.py::test_merchant_rules_come_first_and_a_new_rule_replaces_walletfeeds_guess
+      - backend/tests/test_wallet_feed.py::test_the_date_is_the_purchase_day_in_the_household_time_zone
+      - backend/tests/test_wallet_feed.py::test_balances_honour_as_of_and_net_worth_reads_walletfeed_not_the_frozen_simplefin_one
+
+  - id: FEED-WALLET-004
+    title: Settings → Apple Card sets WalletFeed up from the iPhone and shows what arrived
+    job: feed
+    area: settings
+    priority: p0
+    visible: true
+    done_means:
+      - "With no connection the tab says so and offers Create connection. After it: the steps in WalletFeed (Destinations, +, Webhook; Transactions all four on; Accounts, Balances on; Send Test), the webhook URL and the Authorization value with Copy buttons (a failed copy says so), the value shown once with a note that Replace key makes a new one any time."
+      - "A status card refreshing every 10 seconds: test received, last update, purchases received, oldest and newest date, history not started / in progress / finished, rows matched to existing ones, leftovers once the history has finished. The Wallet accounts with their handling, a chooser for those not added (new account, feeds an account, ignore), the optional signing secret, Replace key and Disconnect, each asking first. The SimpleFIN tab marks the accounts WalletFeed feeds and disables their switches."
+    status: done
+    evidence:
+      - frontend/tests/apple-card-tab.spec.ts#starts with a true empty state, then shows the URL and the Authorization once, with Copy buttons
+      - frontend/tests/apple-card-tab.spec.ts#says so when copying fails instead of claiming it worked
+      - frontend/tests/apple-card-tab.spec.ts#a failed connect shows the error, not a success message
+      - frontend/tests/apple-card-tab.spec.ts#shows what arrived, the history, matches and leftovers, and the Wallet accounts with their handling
+      - frontend/tests/apple-card-tab.spec.ts#replacing the key asks first, then shows the new value
+      - artifacts/screens/settings_apple_card/desktop-before.png
+      - artifacts/screens/settings_apple_card/mobile-before.png
+      - artifacts/screens/settings_apple_card/desktop-connected.png
+      - artifacts/screens/settings_apple_card/mobile-connected.png
+      - artifacts/screens/settings_apple_card/desktop-history-done.png
+      - artifacts/screens/settings_apple_card/mobile-history-done.png
+    notes:
+      - "2026-12-30: captured with TOUR_VARIANT=before|connected|history-done around scripts/walletfeed_session.py on the local database (the Authorization shown was replaced right after and never existed outside it). The tour's full-page CSS now also relaxes h-dvh, so these captures show the whole page."
+
+  - id: FEED-WALLET-005
+    title: A WalletFeed feed that stops reaches the phone and the weekly recap
+    job: look
+    area: connections
+    priority: p0
+    done_means:
+      - "On the scheduler's 12-hour cycle (WalletFeed has no sync job), an account a live connection feeds is down when no event of any kind came for 14 days (counted from the connection while nothing has arrived), or when a payment to that card left another account (Credit Card Payment, merchant containing every significant word of the card's name) and no credit of that amount appeared on the card within 5 days. A new feed never warns on day one."
+      - "The line is 'BANK LINK DOWN: <card> since <date>: purchases after <date> may be missing because WalletFeed stopped sending; open WalletFeed on the iPhone' (WARNING), once, again every 7 days, and 'BANK LINK RESTORED: <card>' once on recovery; kept on a sync_jobs row with provider walletfeed written only when there is a note. The recap box reads 'A bank or card feed is down' and its message says to open WalletFeed, not to sign in at SimpleFIN."
+      - "Taking over the card from SimpleFIN closes SimpleFIN's open down episode for it silently (no RESTORED line)."
+    status: done
+    evidence:
+      - backend/tests/test_wallet_feed_health.py::test_a_new_feed_does_not_warn_and_a_silent_one_warns_once_weekly_and_recovers
+      - backend/tests/test_wallet_feed_health.py::test_a_connected_feed_that_never_delivered_does_not_warn
+      - backend/tests/test_wallet_feed_health.py::test_a_card_payment_the_feed_did_not_see
+      - backend/tests/test_wallet_feed_health.py::test_names_card_needs_every_significant_word
+      - backend/tests/test_wallet_feed_health.py::test_the_recap_says_the_feed_stopped_and_how_to_fix_it
+      - backend/tests/test_wallet_feed_health.py::test_taking_over_from_simplefin_closes_its_down_episode_silently
+      - backend/tests/test_bank_link_health.py::test_the_recap_says_the_total_is_too_low_in_json_page_and_email

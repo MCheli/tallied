@@ -7,6 +7,7 @@ import type {
   NetWorthSeries,
   MonthPace,
   WeeklyRecap,
+  WalletFeedStatus,
   Household,
   PlanCatalogue,
   PlanCompareResponse,
@@ -284,6 +285,20 @@ export const api = {
     removeForwardingAddress: (id: number) =>
       fetchJson<{ status: string }>(`/email-forwarding/${id}`, { method: 'DELETE' }),
     receipts: (limit = 20) => fetchJson<EmailReceiptItem[]>(`/email-import/receipts?limit=${limit}`),
+  },
+
+  // WalletFeed (Apple Card from the iPhone)
+  walletFeed: {
+    status: () => fetchJson<WalletFeedStatus>('/wallet-feed/status'),
+    connect: () => fetchJson<WalletFeedStatus>('/wallet-feed/connect', { method: 'POST' }),
+    replaceKey: () => fetchJson<WalletFeedStatus>('/wallet-feed/key', { method: 'POST' }),
+    setSigningSecret: (secret: string | null) =>
+      fetchJson<WalletFeedStatus>('/wallet-feed/signing-secret', { method: 'PUT', body: JSON.stringify({ secret }) }),
+    setHandling: (walletAccountId: string, handling: 'existing' | 'new' | 'ignored', localAccountId?: string | null) =>
+      fetchJson<WalletFeedStatus>(`/wallet-feed/accounts/${encodeURIComponent(walletAccountId)}`, {
+        method: 'PUT', body: JSON.stringify({ handling, local_account_id: localAccountId ?? null }),
+      }),
+    disconnect: () => fetchJson<WalletFeedStatus>('/wallet-feed', { method: 'DELETE' }),
   },
 
   // RSU

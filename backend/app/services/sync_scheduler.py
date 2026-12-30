@@ -22,7 +22,7 @@ from app.models.account import Account
 from app.models.balance import BalanceSnapshot
 from app.models.sync_job import SyncJob
 from app.models.transaction import Transaction
-from app.services import bank_link_health
+from app.services import bank_link_health, wallet_feed
 from app.services.categorize import apply_rules
 from app.services.providers import ALL_PROVIDERS, get_provider
 from app.services.providers.base import ProviderError, type_and_group_for
@@ -89,10 +89,15 @@ async def sync_tenant(schema: str, provider_name: str) -> dict:
             for name in adopt_reconnected_accounts(provider, connection, snapshot.accounts):
                 logger.warning("%s: %s came back under a new id after a reconnect; kept its history", provider.display_name, name)
                 warnings.append(f"{name}{bank_link_health.RECONNECTED_SUFFIX}")
+            # Accounts WalletFeed has taken over (services/wallet_feed.py) get nothing from this provider,
+            # also when they come back under a new id or are configured again after a reconnect.
+            taken_over = wallet_feed.blocked_simplefin_configs(db, connection.configs.values())
             for acct in snapshot.accounts:
                 cfg = connection.configs.get(acct.id)
                 if cfg is None:
                     # Upstream account the user has not configured; /connect creates configs.
+                    continue
+                if acct.id in taken_over:
                     continue
 
                 local_id = cfg.local_account_id or f"{provider.name}-{acct.id}"
@@ -403,6 +408,7 @@ async def sync_all_tenants():
             await run_sync_with_job(schema, job_id, provider)
             report_bank_links(schema, provider, job_id)
             results.append({"schema": schema, "provider": provider, "job_id": job_id})
+        report_wallet_feed(schema)
         refresh_company_stock(schema)
     return results
 
@@ -418,6 +424,24 @@ def report_bank_links(schema: str, provider: str, job_id: int) -> None:
             events = bank_link_health.record_after_scheduled_sync(db, job_id)
     except Exception:
         logger.exception("Bank link check failed for %s", schema)
+        return
+    for event in events:
+        logger.log(event.level, event.line)
+
+
+def report_wallet_feed(schema: str) -> None:
+    """WalletFeed has no sync job of its own (the iPhone pushes), so its dropped-feed check runs here, on the
+    same schedule: BANK LINK DOWN / RESTORED lines as for SimpleFIN (services/bank_link_health.py)."""
+    from sqlalchemy.exc import ProgrammingError
+
+    try:
+        with tenant_session(schema) as db:
+            events = bank_link_health.record_wallet_feed_check(db)
+    except ProgrammingError:
+        logger.warning("WalletFeed check skipped for %s: tables missing (migration pending?)", schema)
+        return
+    except Exception:
+        logger.exception("WalletFeed check failed for %s", schema)
         return
     for event in events:
         logger.log(event.level, event.line)

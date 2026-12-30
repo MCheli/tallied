@@ -164,7 +164,7 @@ export interface WeeklyRecap {
   headline: string
 }
 
-/** A bank link down during the recap's week or still down (backend services/bank_link_health.py). */
+/** A bank link or card feed down during the recap's week or still down (backend services/bank_link_health.py). */
 export interface RecapLinkProblem {
   institution: string
   since: string
@@ -172,7 +172,54 @@ export interface RecapLinkProblem {
   still_down: boolean
   last_transaction: string | null
   affects_spending: boolean
+  kind: 'bank link' | 'card feed'
   message: string
+}
+
+// ── WalletFeed (Apple Card from the iPhone, backend services/wallet_feed.py) ──
+export type WalletHandling = 'existing' | 'new' | 'ignored' | 'undecided'
+
+export interface WalletFeedLeftovers {
+  count: number
+  amount: number
+  from: string | null
+  to: string | null
+}
+
+export interface WalletFeedAccount {
+  id: string
+  name: string
+  institution: string | null
+  account_type: 'liability' | 'asset' | null
+  handling: WalletHandling
+  handling_set_by: 'auto' | 'owner' | null
+  local_account_id: string | null
+  local_account_name: string | null
+  transactions: number
+  simplefin_switched_off: string[]
+  removed: boolean
+  leftovers: WalletFeedLeftovers | null
+  card_matches: string[]
+}
+
+export interface WalletFeedStatus {
+  connected: boolean
+  url: string
+  created_at: string | null
+  key_replaced_at: string | null
+  signing_secret_set: boolean
+  last_test_at: string | null
+  last_event_at: string | null
+  history: { pages: number; last_page_at: string | null; done: boolean; done_at: string | null }
+  transactions: number
+  purchases: number
+  oldest: string | null
+  newest: string | null
+  matched: number
+  accounts: WalletFeedAccount[]
+  importable_accounts: { id: string; name: string; institution: string | null; account_type: string }[]
+  /** Only in the answer to connect and replace-key: shown once, never stored in Tallied. */
+  authorization?: string
 }
 
 // ── Planning ──

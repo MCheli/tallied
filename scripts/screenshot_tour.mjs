@@ -9,6 +9,8 @@
  *   TOUR_BASE=http://localhost:5173 TOUR_THEME=dark node scripts/screenshot_tour.mjs
  *   TOUR_DEMO=1 TOUR_BASE=http://localhost:5176 node scripts/screenshot_tour.mjs   # against a backend with
  *       FINANCE_DEMO_MODE=true: signs in with "Enter the demo", writes to artifacts/screens/demo/
+ *   TOUR_VARIANT=connected node scripts/screenshot_tour.mjs settings_apple_card
+ *       # writes <route>/<viewport>-<variant>.png (a page in a given state; ACTIONS below can set it up)
  *
  * Output:
  *   artifacts/screens/<route>/mobile.png, desktop.png     (ledger evidence)
@@ -54,6 +56,24 @@ const ROUTES = {
   database: '/database',
   developer: '/developer',
   settings: '/settings',
+  settings_apple_card: '/settings?tab=apple-card',
+};
+
+const VARIANT = (process.env.TOUR_VARIANT || '').replace(/[^a-z0-9-]/gi, '');
+
+/** Steps run on a route before its capture, by "<route>:<variant>". */
+const ACTIONS = {
+  // The Authorization value is on screen only right after it is made: make one (or a new one).
+  'settings_apple_card:connected': async (pg) => {
+    const create = pg.getByRole('button', { name: 'Create connection' });
+    if (await create.count()) {
+      await create.click();
+    } else {
+      await pg.getByRole('button', { name: 'Replace key' }).click();
+      await pg.getByRole('button', { name: 'Make a new key' }).click();
+    }
+    await pg.waitForSelector('[data-testid="apple-card-authorization"]', { timeout: 10000 });
+  },
 };
 
 const VIEWPORTS = {
@@ -70,7 +90,7 @@ const VIEWPORTS = {
 // The app shell is a fixed-height flex column with a scrolling <main>; relax it so
 // a full-page screenshot captures the whole page instead of one viewport.
 const FULLPAGE_CSS = `
-  .h-screen { height: auto !important; min-height: 100vh !important; }
+  .h-screen, .h-dvh { height: auto !important; min-height: 100vh !important; }
   main.overflow-y-auto { overflow-y: visible !important; overflow-x: hidden !important; min-width: 0 !important; }
 `;
 
@@ -154,7 +174,7 @@ for (const [vpName, vp] of Object.entries(VIEWPORTS)) {
       await pg.goto(`${BASE}${route}`, { waitUntil: 'domcontentloaded', timeout: 20000 });
       await settle(pg);
       log[key].finalUrl = pg.url();
-      if (new URL(pg.url()).pathname !== route) {
+      if (new URL(pg.url()).pathname !== route.split('?')[0]) {
         log[key].error = `redirected to ${pg.url()}`;
         failures++;
       }
@@ -183,7 +203,12 @@ for (const [vpName, vp] of Object.entries(VIEWPORTS)) {
         const m = document.querySelector('main');
         return { main: m ? m.scrollWidth : null, viewport: document.documentElement.clientWidth };
       });
-      await capture(pg, path.join(OUT, name, `${vpName}.png`));
+      const action = ACTIONS[`${name}:${VARIANT}`];
+      if (action) {
+        await action(pg);
+        await settle(pg);
+      }
+      await capture(pg, path.join(OUT, name, `${vpName}${VARIANT ? `-${VARIANT}` : ''}.png`));
       console.log(`${key}: ok${log[key].overflow.length ? ` (overflow: ${log[key].overflow.length})` : ''}${log[key].consoleErrors.length ? ` (console errors: ${log[key].consoleErrors.length})` : ''}`);
     } catch (e) {
       log[key].error = String(e).slice(0, 300);
@@ -198,6 +223,12 @@ for (const [vpName, vp] of Object.entries(VIEWPORTS)) {
 await browser.close();
 
 fs.mkdirSync(OUT, { recursive: true });
-fs.writeFileSync(path.join(OUT, 'tour-log.json'), JSON.stringify({ capturedAt: new Date().toISOString(), base: BASE, theme: THEME, routes: log }, null, 2));
+// A run of some routes updates their entries and keeps the others (the log covers every route).
+const logFile = path.join(OUT, 'tour-log.json');
+let previous = {};
+if (selected.length && fs.existsSync(logFile)) {
+  try { previous = JSON.parse(fs.readFileSync(logFile, 'utf8')).routes || {}; } catch { previous = {}; }
+}
+fs.writeFileSync(logFile, JSON.stringify({ capturedAt: new Date().toISOString(), base: BASE, theme: THEME, routes: { ...previous, ...log } }, null, 2));
 console.log(`tour: ${Object.keys(log).length} captures, ${failures} failure(s); log at artifacts/screens/tour-log.json`);
 process.exit(failures ? 1 : 0);

@@ -50,7 +50,7 @@ def render(r: dict, base_url: str, pace: dict | None = None) -> dict:
     nw = r["net_worth_change"]
     complete = r.get("spending_complete", True)
     spent_word = "spent" if complete else "spent at least"
-    subject = (f"Weekly recap {label}: {spent_word} {usd(r['spending'])}" + ("" if complete else " (a bank is missing)")
+    subject = (f"Weekly recap {label}: {spent_word} {usd(r['spending'])}" + ("" if complete else " (a bank or card is missing)")
                + (f", net worth {_signed(nw)}" if nw is not None else ""))
     problems = r.get("link_problems") or []
     problems_html = "".join(
@@ -58,12 +58,12 @@ def render(r: dict, base_url: str, pace: dict | None = None) -> dict:
     )
     if problems_html:
         problems_html = (f'<div style="border:1px solid {BAD};background:#fef2f2;border-radius:8px;padding:10px 12px;'
-                         f'margin:0 0 16px;color:{BAD}"><div style="font-weight:700;margin-bottom:4px">A bank link is down</div>'
+                         f'margin:0 0 16px;color:{BAD}"><div style="font-weight:700;margin-bottom:4px">A bank or card feed is down</div>'
                          f'{problems_html}</div>')
 
     stats = [
         ("Spent" if complete else "Spent (too low)", usd(r["spending"]),
-         f"4-week avg {usd(r['prior_weekly_avg'])}" if complete else "a bank's purchases are missing", INK if complete else BAD),
+         f"4-week avg {usd(r['prior_weekly_avg'])}" if complete else "a bank's or card's purchases are missing", INK if complete else BAD),
         ("Net worth", _signed(nw) if nw is not None else "—",
          f"now {usd(r['net_worth_end'])}" if r["net_worth_end"] is not None else "", GOOD if (nw or 0) >= 0 else BAD),
         ("Income", usd(r["income"]), "paychecks, interest", INK),
@@ -112,7 +112,7 @@ def render(r: dict, base_url: str, pace: dict | None = None) -> dict:
 
     lines = [f"Weekly recap {label}", "", r["headline"], "",
              f"Spent: {usd(r['spending'])} (4-week avg {usd(r['prior_weekly_avg'])})" if complete
-             else f"Spent: {usd(r['spending'])} (too low: a bank's purchases are missing)",
+             else f"Spent: {usd(r['spending'])} (too low: a bank's or card's purchases are missing)",
              f"Net worth: {_signed(nw) if nw is not None else '—'}", f"Income: {usd(r['income'])}"]
     for title, items in (("Where it went", [(c["category"], usd(c["total"])) for c in r["categories"]]),
                          ("Largest purchases", [(t["merchant"], usd(t["amount"])) for t in r["largest"]]),

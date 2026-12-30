@@ -25,6 +25,19 @@ BANK LINK RESTORED when it recovers) and keeps what it logged on that sync_jobs 
 (`link_alerts`), so a scheduler restart does not repeat a line and the weekly recap can tell
 which weeks a bank was missing from.
 
+WalletFeed (Apple Card pushed from the iPhone, services/wallet_feed.py) has no sync job, so the scheduler
+checks it on the same schedule (`record_wallet_feed_check`, notes on a sync_jobs row with provider
+"walletfeed" written only when there is something to note). An account WalletFeed feeds is down when
+
+  (d) silent       no event of any kind came for WALLET_SILENT_DAYS days (counted from the connection
+                   when nothing has arrived yet, so a new feed never warns on its first day), or
+  (e) unseen       a payment to that card left another household account (category Credit Card
+                   Payment, merchant naming every significant word of the card's name) and no credit
+                   of that amount appeared on the card within PAYMENT_CREDIT_DAYS days: money left for
+                   the card, but the feed did not see it.
+
+The remedy is the same in both cases (open WalletFeed on the iPhone), and the lines say so.
+
 The lines carry the bank's name and dates only: no amounts, account numbers or credentials.
 """
 from __future__ import annotations
@@ -57,6 +70,16 @@ HISTORY_JOBS = 2000  # about 2.5 years of twice-daily syncs
 # would otherwise look frozen. Accounts that sync transactions always count.
 DAILY_BALANCE_TYPES = ("cash", "credit_card")
 
+WALLET_PROVIDER = "walletfeed"
+WALLET_KEY_PREFIX = "walletfeed:"
+WALLET_SILENT_DAYS = 14
+PAYMENT_CREDIT_DAYS = 5
+PAYMENT_EARLY_DAYS = 2  # a card can show the payment a day or two before the bank account does
+PAYMENT_LOOKBACK_DAYS = 45
+CARD_PAYMENT_CATEGORIES = ("Credit Card Payment", "Credit Card Payments")
+NAME_STOPWORDS = frozenset({"the", "my", "and", "of", "account", "acct"})
+WALLET_REMEDY = "open WalletFeed on the iPhone"
+
 DOWN_PREFIX = "BANK LINK DOWN:"
 RESTORED_PREFIX = "BANK LINK RESTORED:"
 
@@ -84,8 +107,14 @@ class DownLink:
     syncs_transactions: bool
     last_transaction: date | None = None
     reasons: list[str] = field(default_factory=list)
+    provider: str = PROVIDER
 
     def log_line(self) -> str:
+        if self.provider == WALLET_PROVIDER:
+            missing = (f"purchases after {self.last_transaction.isoformat()} may be missing" if self.last_transaction
+                       else "its purchases may be missing")
+            return (f"{DOWN_PREFIX} {self.institution} since {self.since.isoformat()}: {missing} "
+                    f"because WalletFeed stopped sending; {WALLET_REMEDY}")
         if self.syncs_transactions and self.last_transaction:
             missing = f"purchases after {self.last_transaction.isoformat()} are missing"
         elif self.syncs_transactions:
@@ -218,10 +247,10 @@ class LinkEvent:
     line: str
 
 
-def _notes(db: Session, before: datetime | None = None) -> list[tuple[datetime, dict]]:
+def _notes(db: Session, before: datetime | None = None, providers: tuple[str, ...] = (PROVIDER,)) -> list[tuple[datetime, dict]]:
     """Every link_alerts note, oldest first, with the finish time of the job that carries it."""
     q = db.query(SyncJob.finished_at, SyncJob.link_alerts).filter(
-        SyncJob.provider == PROVIDER, SyncJob.link_alerts.isnot(None), SyncJob.finished_at.isnot(None))
+        SyncJob.provider.in_(providers), SyncJob.link_alerts.isnot(None), SyncJob.finished_at.isnot(None))
     if before is not None:
         q = q.filter(SyncJob.finished_at <= before)
     out = []
@@ -243,9 +272,17 @@ def record_after_scheduled_sync(db: Session, job_id: int, now: datetime | None =
     now = now or job.finished_at
     down = {d.key: d for d in down_links(db, now)}
     configured = set(_banks(db)) | {ALL_BANKS_KEY}
+    events, notes = _decide(db, down, configured, now, PROVIDER)
+    if notes:
+        job.link_alerts = (job.link_alerts or []) + notes
+        db.commit()
+    return events
 
+
+def _decide(db: Session, down: dict[str, DownLink], configured: set[str], now: datetime,
+            provider: str) -> tuple[list[LinkEvent], list[dict]]:
     last: dict[str, tuple[datetime, dict]] = {}
-    for at, note in _notes(db, before=now):
+    for at, note in _notes(db, before=now, providers=(provider,)):
         last[note["key"]] = (at, note)
 
     events: list[LinkEvent] = []
@@ -266,9 +303,84 @@ def record_after_scheduled_sync(db: Session, job_id: int, now: datetime | None =
             notes.append({"key": key, "event": "restored", "institution": note.get("institution")})
         else:
             notes.append({"key": key, "event": "switched off", "institution": note.get("institution")})
+    return events, notes
 
+
+# ── WalletFeed: a feed that stopped sending ──────────────────────────────────
+
+def _significant_words(name: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9]+", (name or "").lower()) if len(w) > 1 and w not in NAME_STOPWORDS]
+
+
+def names_card(merchant: str | None, card_name: str) -> bool:
+    """Whether a payment's merchant names the card: every significant word of its name appears in it
+    ("APPLECARD GSBANK PAYMENT" names "Apple Card")."""
+    words = _significant_words(card_name)
+    compact = re.sub(r"[^a-z0-9]+", "", (merchant or "").lower())
+    return bool(words) and all(w in compact for w in words)
+
+
+def _unseen_payment_since(db: Session, account_id: str, card_name: str, connected: date, today: date) -> date | None:
+    """(e): the date of the oldest payment to this card from another account with no matching credit on the card."""
+    start = max(connected, today - timedelta(days=PAYMENT_LOOKBACK_DAYS))
+    payments = [p for p in db.query(Transaction).filter(
+        Transaction.account_id != account_id, Transaction.category.in_(CARD_PAYMENT_CATEGORIES),
+        Transaction.amount < 0, Transaction.date >= start,
+        Transaction.date < today - timedelta(days=PAYMENT_CREDIT_DAYS)).order_by(Transaction.date, Transaction.id).all()
+        if names_card(p.merchant, card_name)]
+    if not payments:
+        return None
+    credits = db.query(Transaction).filter(
+        Transaction.account_id == account_id, Transaction.amount > 0,
+        Transaction.date >= start - timedelta(days=PAYMENT_EARLY_DAYS)).order_by(Transaction.date, Transaction.id).all()
+    used: set[str] = set()
+    for p in payments:
+        match = next((c for c in credits if c.id not in used and c.amount == -p.amount
+                      and -PAYMENT_EARLY_DAYS <= (c.date - p.date).days <= PAYMENT_CREDIT_DAYS), None)
+        if match is None:
+            return p.date
+        used.add(match.id)
+    return None
+
+
+def wallet_down_links(db: Session, now: datetime | None = None) -> list[DownLink]:
+    """The accounts a live WalletFeed connection feeds whose feed has stopped, with the date it stopped."""
+    from app.services import wallet_feed
+
+    now = now or _utcnow()
+    state = wallet_feed.active_state(db)
+    if state is None:
+        return []
+    last_heard = state.last_event_at or state.connected_at
+    out = []
+    for wa in wallet_feed.fed_accounts(db):
+        found = {}
+        if now - last_heard > timedelta(days=WALLET_SILENT_DAYS):
+            found["no events"] = last_heard.date()
+        if (since := _unseen_payment_since(db, wa.local_account_id, wa.name, state.connected_at.date(), now.date())):
+            found["payment not seen"] = since
+        if found:
+            last = db.query(func.max(Transaction.date)).filter(
+                Transaction.account_id == wa.local_account_id, Transaction.source == WALLET_PROVIDER).scalar()
+            out.append(DownLink(key=WALLET_KEY_PREFIX + wa.local_account_id, institution=wa.name,
+                                since=min(found.values()), syncs_transactions=True, last_transaction=last,
+                                reasons=sorted(found), provider=WALLET_PROVIDER))
+    return sorted(out, key=lambda d: (d.since, d.institution))
+
+
+def record_wallet_feed_check(db: Session, now: datetime | None = None) -> list[LinkEvent]:
+    """The scheduled check of the WalletFeed connection: same once / weekly / restored rules as a bank link.
+    What it logs is kept on a sync_jobs row (provider walletfeed) written only when there is a note. Commits."""
+    from app.services import wallet_feed
+
+    now = now or _utcnow()
+    down = {d.key: d for d in wallet_down_links(db, now)}
+    configured = ({WALLET_KEY_PREFIX + wa.local_account_id for wa in wallet_feed.fed_accounts(db)}
+                  if wallet_feed.active_state(db) is not None else set())
+    events, notes = _decide(db, down, configured, now, WALLET_PROVIDER)
     if notes:
-        job.link_alerts = (job.link_alerts or []) + notes
+        db.add(SyncJob(provider=WALLET_PROVIDER, status="succeeded", trigger="scheduled", started_at=now,
+                       finished_at=now, link_alerts=notes))
         db.commit()
     return events
 
@@ -282,7 +394,7 @@ def problems_in_week(db: Session, start: date, end: date, now: datetime | None =
     """
     now = now or _utcnow()
     episodes: dict[str, list[dict]] = {}
-    for at, note in _notes(db, before=now):
+    for at, note in _notes(db, before=now, providers=(PROVIDER, WALLET_PROVIDER)):
         runs = episodes.setdefault(note["key"], [])
         open_run = runs[-1] if runs and runs[-1]["until"] is None else None
         if note.get("event") == "down":
@@ -294,7 +406,7 @@ def problems_in_week(db: Session, start: date, end: date, now: datetime | None =
                 open_run["last_transaction"] = note.get("last_transaction") or open_run["last_transaction"]
         elif open_run is not None:
             open_run["until"] = at.date()
-    for d in down_links(db, now):
+    for d in down_links(db, now) + wallet_down_links(db, now):
         runs = episodes.setdefault(d.key, [])
         current = {"institution": d.institution, "since": d.since, "until": None,
                    "last_transaction": d.last_transaction.isoformat() if d.last_transaction else None,
@@ -305,17 +417,24 @@ def problems_in_week(db: Session, start: date, end: date, now: datetime | None =
             runs.append(current)
 
     out = []
-    for runs in episodes.values():
+    for key, runs in episodes.items():
         for run in runs:
             if run["since"] > end or (run["until"] is not None and run["until"] < start):
                 continue
-            out.append(_problem(run))
+            out.append(_problem(run, wallet=key.startswith(WALLET_KEY_PREFIX)))
     return sorted(out, key=lambda p: (p["since"], p["institution"]))
 
 
-def _problem(run: dict) -> dict:
+def _problem(run: dict, wallet: bool = False) -> dict:
     name, since, until = run["institution"], run["since"], run["until"]
-    if run["syncs_transactions"]:
+    if wallet:
+        if until is None:
+            message = (f"Spending may be too low: purchases from {name} may be missing since {_day(since)}, "
+                       f"because WalletFeed on the iPhone stopped sending them. Open WalletFeed on the iPhone.")
+        else:
+            message = (f"Spending may be too low: the feed from {name} was down from {_day(since)} to {_day(until)}, "
+                       f"so its purchases from those days may be missing.")
+    elif run["syncs_transactions"]:
         if until is None:
             message = (f"Spending is too low: purchases from {name} are missing since {_day(since)}, "
                        f"because its bank link needs a new sign-in at {PROVIDER_LABEL}.")
@@ -333,5 +452,6 @@ def _problem(run: dict) -> dict:
         "still_down": until is None,
         "last_transaction": run["last_transaction"],
         "affects_spending": run["syncs_transactions"],
+        "kind": "card feed" if wallet else "bank link",
         "message": message,
     }

@@ -5,7 +5,8 @@ only for one account type and one direction (money out or in). Rules are tried b
 then exact before prefix before contains, then longer patterns first.
 
 A category the owner set by hand ("manual"), one confirmed from a receipt ("email") or one
-identified from the owner's diary ("diary") is never overwritten. Rule-set categories can be re-derived when the rules change.
+identified from the owner's diary ("diary") is never overwritten. Rule-set categories, and WalletFeed's
+fallback from its own category ("walletfeed", services/wallet_feed.py), are re-derived when the rules change.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from app.models.transaction import Transaction
 logger = logging.getLogger("tallied.categorize")
 
 PROTECTED_SOURCES = ("manual", "email", "diary")  # the owner, a receipt, the owner's own records
+REDERIVED_SOURCES = ("walletfeed",)  # a provider's own guess that a merchant rule should replace
 _MATCH_ORDER = {"exact": 0, "prefix": 1, "contains": 2}
 
 
@@ -60,7 +62,8 @@ def apply_rules(db: Session, transaction_ids: Iterable[str] | None = None, *, re
         stmt = stmt.where(Transaction.id.in_(ids))
     uncategorized = or_(Transaction.category.is_(None), Transaction.category == "")
     if rederive:
-        stmt = stmt.where(or_(uncategorized, Transaction.category_source.like("rule:%")))
+        stmt = stmt.where(or_(uncategorized, Transaction.category_source.like("rule:%"),
+                              Transaction.category_source.in_(REDERIVED_SOURCES)))
     else:
         stmt = stmt.where(uncategorized)
     account_types = dict(db.execute(select(Account.id, Account.account_type)).all())

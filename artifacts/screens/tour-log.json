@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-10-31T15:26:21.908Z",
+  "capturedAt": "2026-12-30T21:48:06.450Z",
   "base": "http://localhost:5173",
   "theme": "light",
   "routes": {
@@ -318,6 +318,28 @@
       "badResponses": [],
       "overflow": [],
       "finalUrl": "http://localhost:5173/settings",
+      "pageScrollWidth": {
+        "main": 1216,
+        "viewport": 1440
+      }
+    },
+    "settings_apple_card/mobile": {
+      "consoleErrors": [],
+      "failedRequests": [],
+      "badResponses": [],
+      "overflow": [],
+      "finalUrl": "http://localhost:5173/settings?tab=apple-card",
+      "pageScrollWidth": {
+        "main": 390,
+        "viewport": 390
+      }
+    },
+    "settings_apple_card/desktop": {
+      "consoleErrors": [],
+      "failedRequests": [],
+      "badResponses": [],
+      "overflow": [],
+      "finalUrl": "http://localhost:5173/settings?tab=apple-card",
       "pageScrollWidth": {
         "main": 1216,
         "viewport": 1440

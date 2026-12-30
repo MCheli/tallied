@@ -124,7 +124,7 @@ const pages = [
   {
     name: 'Settings',
     group: 'Platform',
-    description: 'Accounts, Income (every W-2 field), the SimpleFIN connection with per-account sync options, Email Receipts (registered sender addresses and the receipt log), and Import History.',
+    description: 'Accounts, Income (every W-2 field), the SimpleFIN connection with per-account sync options, Apple Card (the WalletFeed connection), Email Receipts (registered sender addresses and the receipt log), and Import History.',
   },
   {
     name: 'Admin Portal',
@@ -144,6 +144,12 @@ const dataSources = [
     icon: '🏦',
     description: 'The bank connection. Paste a SimpleFIN setup token in Settings, choose which accounts sync balances and transactions, and it runs every 12 hours or on demand.',
     feeds: 'Accounts, balances, transactions',
+  },
+  {
+    name: 'WalletFeed',
+    icon: '📱',
+    description: 'Apple Card from the iPhone. Create the connection in Settings → Apple Card, paste the URL and Authorization into the WalletFeed app, and every purchase arrives within minutes; it takes over Apple Card from SimpleFIN without counting anything twice.',
+    feeds: 'Apple Card transactions and balance (Apple Cash and Savings when chosen)',
   },
   {
     name: 'Document import',
@@ -226,7 +232,7 @@ const importSteps = [
         </p>
         <p>
           The loop is: <strong class="text-gray-900 dark:text-white">feed real data &rarr; understand the position &rarr; compare to the plan &rarr; adjust assumptions &rarr; repeat.</strong>
-          Data comes in from SimpleFIN (bank sync), document import (Claude reads statements), email receipts, Yahoo Finance prices, and manual entry.
+          Data comes in from SimpleFIN (bank sync), WalletFeed (Apple Card from the iPhone), document import (Claude reads statements), email receipts, Yahoo Finance prices, and manual entry.
           Every number can be explained: each tile has an info icon saying what it is and what feeds it, and a button showing the query behind it.
         </p>
       </div>

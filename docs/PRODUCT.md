@@ -22,7 +22,8 @@ That cuts both ways. Choices can be specific to this household where it helps (M
 
 ### 2. Feed: get data in with the least typing
 
-- **SimpleFIN** syncs bank and card accounts, balances and transactions on a schedule and on demand. It is the only live bank connection and the reference for any future provider.
+- **SimpleFIN** syncs bank and card accounts, balances and transactions on a schedule and on demand. It is the reference for any future pull provider.
+- **WalletFeed** pushes Apple Card (and, when chosen, Apple Cash and Savings) from the owner's iPhone as signed webhooks, because SimpleFIN cannot keep Apple Card signed in. It takes over the Apple Card account from SimpleFIN without counting a purchase twice (`docs/research/walletfeed.md`).
 - **Document import** uses Claude to read W-2s, pay stubs, mortgage statements, 401(k) statements and E-Trade RSU exports, proposes changes, and writes nothing until the owner confirms them in the review step.
 - **Email receipts** forwarded to the household's receipt address become transactions, attributed to a sender address the owner registered and verified (an email from it carrying a one-time code).
 - **Manual entry** covers everything else: accounts, W-2 fields, vehicles, property valuations, plan assumptions, and a row editor on the Database page for corrections.
@@ -78,7 +79,7 @@ Seven pages, each answering one question:
 
 **API.** Shows keys, usage, the reference, webhooks. A read key must never be able to write.
 
-**Settings.** Accounts (name, type, group, active, in net worth), income records (all fields), SimpleFIN connection and per-account sync options, email forwarding addresses and receipt log, import history. Must never show a connection tab for a provider that does not work.
+**Settings.** Accounts (name, type, group, active, in net worth), income records (all fields), SimpleFIN connection and per-account sync options, the Apple Card (WalletFeed) connection with what it has received and how each Wallet account is handled, email forwarding addresses and receipt log, import history. Must never show a connection tab for a provider that does not work.
 
 ## The public demo
 
@@ -110,6 +111,7 @@ Today the same quantity lives in several tables and pages disagree. The rule goi
 |---|---|---|
 | SimpleFIN | live, verified against real accounts | credentials encrypted at rest; account type chosen at connect |
 | Document import (W-2, pay stub, mortgage, 401(k), E-Trade) | live, needs `FINANCE_ANTHROPIC_API_KEY` | structured outputs; review before write |
+| WalletFeed (Apple Card) | built 2026-12-30, tested with documented sample events, not yet with a real iPhone | bearer token (hash stored), optional signature; Settings → Apple Card |
 | Email receipts | wired end to end, unverified in production | attribution by registered sender; auto-insert kept (decision D4) |
 | Manual entry | live | Settings, page forms, Database row editor |
 | Yahoo Finance prices | live | cached once per day per symbol |
