@@ -533,8 +533,9 @@ def household_and_inputs(db: Session, plan: PlanVersion, overrides: dict[str, fl
     living = float(sb["typical_living"])
     earnings = {int(y): float(v) for y, v in (profile.ss_earnings or {}).items()}
     household = replace(household, living_spending=living, other_debt_payments=float(sb["other_debt_payments"]),
-                        ss_earnings=earnings)
+                        ss_earnings=earnings, spending_last_12m=float(sb["trailing_total"]))  # scaled per account
     start = {**start, "living_spending": round(living, 0), "other_debt_payments": sb["other_debt_payments"],
+             "spending_last_12m": sb["trailing_total"],
              "projects_observed": sb["projects_observed"], "projects_allowance": values["projects_allowance"],
              "savings_from": "cash_flow" if living > 0 else "typed"}
     rule = spending_rule or plan.spending_rule or "fixed"

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { api } from '../../api/client'
+import InfoTooltip from '../common/InfoTooltip.vue'
 import { useFormatters } from '../../composables/useFormatters'
 import type { AccountWithBalance } from '../../types'
 
@@ -123,6 +124,28 @@ function cancelNewAccount() {
   formError.value = null
 }
 
+// ── A card credit the feed sends as owed (services/card_credit.py) ──
+const creditBusy = ref<string | null>(null)
+const creditError = ref<string | null>(null)
+const creditInfo = 'Some card feeds send a balance the bank owes you (after an overpayment or a refund) with the same minus sign as money you owe. If the card statement shows this figure as a credit, mark it: net worth then counts it as money owed to you. The mark holds only while the bank keeps sending this same figure; the first sync with a different figure removes it and says so on the sync status.'
+
+function canMarkCredit(acct: AccountWithBalance): boolean {
+  return acct.account_type === 'credit_card' && !acct.credit_balance_mark && acct.current_balance != null && acct.current_balance < 0
+}
+
+async function setCredit(acct: AccountWithBalance, on: boolean) {
+  creditBusy.value = acct.id
+  creditError.value = null
+  try {
+    if (on) await api.markCardCredit(acct.id)
+    else await api.clearCardCredit(acct.id)
+    await loadAccounts()
+  } catch (e) {
+    creditError.value = (on ? 'Could not mark the balance as a credit: ' : 'Could not remove the credit mark: ') + (e instanceof Error ? e.message : String(e))
+  }
+  creditBusy.value = null
+}
+
 // ── Delete account confirmation ──
 const deleteTarget = ref<AccountWithBalance | null>(null)
 const deleteRelatedCounts = ref<Record<string, number> | null>(null)
@@ -243,6 +266,7 @@ const cellInputClass = 'w-full min-w-[8rem] px-2 py-1 text-sm rounded border bor
 
     <div v-if="formError" class="px-5 py-3 text-sm text-red-600 dark:text-red-400 border-b border-gray-100 dark:border-gray-800">{{ formError }}</div>
     <div v-if="loadError" class="px-5 py-3 text-sm text-red-600 dark:text-red-400">{{ loadError }}</div>
+    <div v-if="creditError" class="px-5 py-3 text-sm text-red-600 dark:text-red-400" role="alert">{{ creditError }}</div>
 
     <!-- Loading -->
     <div v-if="loading" class="flex items-center justify-center h-32">
@@ -295,6 +319,16 @@ const cellInputClass = 'w-full min-w-[8rem] px-2 py-1 text-sm rounded border bor
                 <div v-if="acct.balance_date" class="text-xs font-normal" :class="isStale(acct) ? 'text-amber-600 dark:text-amber-400' : 'text-gray-400'"
                   :title="isStale(acct) ? 'The bank connection has not updated this balance for over a week' : undefined">
                   {{ isStale(acct) ? 'stale · ' : '' }}{{ fmtDate(acct.balance_date) }}
+                </div>
+                <div v-if="acct.credit_balance_mark" class="text-xs font-normal text-emerald-700 dark:text-emerald-400 flex items-center justify-end gap-1" data-testid="credit-mark">
+                  credit, as marked
+                  <button v-demo-lock type="button" class="underline" :disabled="creditBusy === acct.id" @click="setCredit(acct, false)">undo</button>
+                  <InfoTooltip :text="creditInfo" />
+                </div>
+                <div v-else-if="canMarkCredit(acct)" class="text-xs font-normal flex items-center justify-end gap-1">
+                  <button v-demo-lock type="button" class="text-indigo-600 dark:text-indigo-400 underline" data-testid="mark-credit"
+                    :disabled="creditBusy === acct.id" @click="setCredit(acct, true)">This is a credit</button>
+                  <InfoTooltip :text="creditInfo" />
                 </div>
               </td>
               <td class="px-3 py-3 text-right">

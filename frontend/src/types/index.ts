@@ -8,6 +8,8 @@ export interface Account {
   include_in_nw: boolean
   is_active: boolean
   notes: string | null
+  /** A card credit the feed sends as owed, marked by the owner (positive); kept while the feed's figure holds */
+  credit_balance_mark?: number | null
   source: string  // 'simplefin' | 'manual'
   created_at: string | null
   updated_at: string | null

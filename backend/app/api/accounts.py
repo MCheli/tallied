@@ -18,6 +18,7 @@ from app.schemas.account import (
     AccountUpdate,
     AccountWithBalance,
 )
+from app.services import card_credit
 
 router = APIRouter(prefix="/accounts", tags=["accounts"])
 
@@ -161,6 +162,33 @@ def _related_counts(db: Session, account_id: str) -> dict[str, int]:
             select(func.count()).select_from(PropertyValueHistory).where(PropertyValueHistory.account_id == account_id)
         ).scalar_one(),
     }
+
+
+@router.post("/{account_id}/credit-mark", response_model=AccountResponse)
+def mark_card_credit(account_id: str, db: Session = Depends(get_tenant_db)):
+    """The card's current balance is money the bank owes the owner, although the feed sends it as owed.
+    Kept while the feed sends the same figure (services/card_credit.py)."""
+    try:
+        account = card_credit.mark_credit(db, account_id)
+    except card_credit.CreditMarkError as e:
+        raise HTTPException(status_code=404 if "not found" in str(e) else 400, detail=str(e))
+    db.commit()
+    result = AccountResponse.model_validate(account)
+    result.source = _account_source(account.id)
+    return result
+
+
+@router.delete("/{account_id}/credit-mark", response_model=AccountResponse)
+def clear_card_credit(account_id: str, db: Session = Depends(get_tenant_db)):
+    """Remove the mark: the balance goes back to the sign the feed sends."""
+    try:
+        account = card_credit.clear_credit(db, account_id)
+    except card_credit.CreditMarkError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    db.commit()
+    result = AccountResponse.model_validate(account)
+    result.source = _account_source(account.id)
+    return result
 
 
 @router.get("/{account_id}/related-counts")

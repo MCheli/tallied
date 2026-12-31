@@ -1,6 +1,7 @@
 from datetime import date, datetime
+from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, String, Text, func
+from sqlalchemy import Boolean, Date, DateTime, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -19,6 +20,9 @@ class Account(Base):
     opened_date: Mapped[date | None] = mapped_column(Date)
     closed_date: Mapped[date | None] = mapped_column(Date)
     notes: Mapped[str | None] = mapped_column(Text)
+    # A card whose feed sends a credit with the sign of a debt: the owner marked this figure (always
+    # positive) as money the bank owes them. Kept only while the feed sends the same figure (services/card_credit.py).
+    credit_balance_mark: Mapped[Decimal | None] = mapped_column(Numeric(19, 4))
     created_at: Mapped[datetime | None] = mapped_column(
         DateTime, server_default=func.now()
     )

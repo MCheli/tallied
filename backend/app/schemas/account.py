@@ -34,6 +34,8 @@ class AccountResponse(BaseModel):
     include_in_nw: bool
     is_active: bool = True
     notes: str | None = None
+    # The figure the owner marked as a credit on a card whose feed sends it with a debt's sign (positive).
+    credit_balance_mark: float | None = None
     source: str = "manual"  # derived from id prefix; populated in route
     created_at: datetime | None = None
     updated_at: datetime | None = None
