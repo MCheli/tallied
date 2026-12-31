@@ -95,5 +95,6 @@ def test_never_ready_fails_with_the_clear_message_after_the_bounded_wait():
 
 def test_the_window_is_whole_days_so_a_retry_the_same_day_is_the_same_query():
     start, end = simplefin.SimpleFinProvider.window(date(2026, 12, 31))
-    assert datetime.fromtimestamp(start, timezone.utc) == datetime(2026, 11, 16, tzinfo=timezone.utc)
+    assert datetime.fromtimestamp(start, timezone.utc) == datetime(2026, 11, 17, tzinfo=timezone.utc)
     assert datetime.fromtimestamp(end, timezone.utc) == datetime(2027, 1, 1, tzinfo=timezone.utc)   # exclusive: today is in
+    assert (end - start) // 86400 == simplefin.HISTORY_DAYS   # never more than the bridge's recommended 45 days
