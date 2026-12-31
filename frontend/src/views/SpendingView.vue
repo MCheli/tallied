@@ -111,7 +111,8 @@ const showRecurringSql = ref(false)
 const showTransactionsSql = ref(false)
 
 const SPENDING_WHERE = `WHERE amount < 0
-  AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment'))
+  AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment', 'Released hold'))
+  AND account_id NOT IN (SELECT id FROM accounts WHERE account_type LIKE 'loan_%')  -- escrow paid from a loan account
   AND date BETWEEN :from_date AND :to_date`
 
 const categorySql = `-- Spending = negative amounts, excluding transfers and loan/card payments

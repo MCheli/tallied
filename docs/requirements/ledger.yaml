@@ -1465,6 +1465,81 @@ requirements:
     evidence:
       - backend/tests/test_data_rules.py::test_refunds_net_spending_but_income_does_not
 
+  - id: SPEND-LOAN-001
+    title: Escrow paid from a loan account is not spending a second time
+    job: understand
+    area: spending
+    priority: p0
+    done_means:
+      - "spending_filter (the one definition every page, the recap and Planning use) leaves out every row on an account whose type starts with loan_ (mortgage escrow disbursements such as city tax and mortgage insurance, loan fees), because the loan payment from the household's own account already pays for them. The show-SQL panels on Spending, Dashboard, Cash and Recap say so, and the tooltips name it."
+    status: done
+    evidence:
+      - backend/tests/test_data_rules.py::test_rows_on_a_loan_account_are_not_spending
+
+  - id: PLAN-SPEND-COVER-001
+    title: Planning scales each account's short history to a year on its own
+    job: plan
+    area: planning
+    priority: p0
+    done_means:
+      - "spending_builder weighs each account by its own history: an account whose first transaction is within 45 days of the start of the 12-month window counts as a full year, a younger one is scaled by 12 / its months. A card with years of history no longer hides months missing on another. A card that replaced one of the same type (the old card's last transaction within 45 days of the new card's first, and nothing on the old card for 45 days) continues the old card's history instead of being scaled."
+      - "covered_months is the shortest scaled history; scaled_accounts lists each scaled account with its months, and the Spending builder names them."
+    status: done
+    evidence:
+      - backend/tests/test_api/test_planning_v2.py::test_scaling_is_per_account_so_a_long_history_on_one_card_does_not_hide_a_short_one
+      - backend/tests/test_api/test_planning_v2.py::test_a_replaced_card_continues_the_old_cards_history
+      - backend/tests/test_api/test_planning_v2.py::test_short_spending_history_is_scaled_to_a_year_and_escrow_costs_are_left_out
+
+  - id: PLAN-MORT-001
+    title: Planning owes what the mortgage feed says, not a stale typed-in balance
+    job: plan
+    area: planning
+    priority: p1
+    done_means:
+      - "The Planning starting point takes the mortgage balance from the newest balance snapshot of the mortgage's linked account (mortgages.account_id), and falls back to mortgages.current_balance only when that account has none; it reports mortgage_balance_source (synced | entered | none) and its as-of date. Net worth by group in Planning uses latest_balances (one row per account even on a day with two sources)."
+    status: done
+    evidence:
+      - backend/tests/test_api/test_planning_v2.py::test_planning_owes_what_the_mortgage_feed_says_not_a_stale_typed_balance
+
+  - id: CASH-FLOW-001
+    title: The cash-flow trend uses each account's month-end balance
+    job: understand
+    area: cash
+    priority: p1
+    done_means:
+      - "/trends/cash-flow sums, per account type and month, each active account's last balance in that month (carried forward from an earlier month when it has none; on a day with two sources the WalletFeed row wins), and reports the change from the previous month. A from_date hides earlier months but the first month shown is still a change from the month before it."
+    status: done
+    evidence:
+      - backend/tests/test_data_rules.py::test_cash_flow_uses_each_accounts_last_balance_in_the_month
+      - backend/tests/test_api/test_empty_state.py::test_trends_cash_flow_empty
+
+  - id: FEED-WALLET-006
+    title: WalletFeed's category guesses follow the merchant code and the household's groups
+    job: feed
+    area: connections
+    priority: p1
+    done_means:
+      - "An Apple Cash withdrawal (money moved to a bank) is Transfer; an Apple Cash deposit with no merchant (Daily Cash) is Rewards. Merchant codes for charities (8398) give Donations, auto parts (5531, 5533) Vehicle Parts, transit (4111, 4112) Public Transit, parking (7523) Parking, software and apps (5734, 5817) Software & AI, cleaning and maintenance (7349) Home Services, chiropractors (8049) Medical, books (5192, 5942) Books & Media; home improvement, furniture and health map to the Housing and Health groups the rules use."
+      - "wallet_feed.rederive_categories re-runs rules and the maps over every imported row whose category WalletFeed chose (or that has none), leaving rows set by hand, by a receipt, from the diary or by a rule alone."
+    status: done
+    evidence:
+      - backend/tests/test_wallet_feed.py::test_apple_cash_withdrawals_are_transfers_and_daily_cash_is_a_reward
+      - backend/tests/test_wallet_feed.py::test_merchant_codes_pick_the_category_the_household_uses
+      - backend/tests/test_wallet_feed.py::test_rederiving_fixes_rows_categorized_by_the_old_maps_and_leaves_the_rest
+
+  - id: SPEND-CAT-002
+    title: One group per category, whoever writes it
+    job: understand
+    area: spending
+    priority: p2
+    done_means:
+      - "categorize.canonical_group gives a category the group its rules use (the most common if they differ), else the group most transactions with it have, else the one proposed. It is applied when the owner edits a transaction, in set_category, when a rule is added and when WalletFeed picks a category, so Home Improvement, Home Services or Pharmacy no longer end up under two groups."
+    status: done
+    evidence:
+      - backend/tests/test_categorize.py::test_one_group_per_category_whoever_writes_it
+    notes:
+      - "2026-12-30: transactions created through the raw POST /transactions routes keep the group they are given; those routes still write inline and are not touched here."
+
   - id: PLAN-V2-014
     title: Working-years savings come from real cash flow; Social Security reflects retiring early
     job: plan

@@ -1,10 +1,9 @@
 from datetime import date
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.database import year_month
 from app.dependencies import get_tenant_db
 from app.models.account import Account
 from app.models.balance import BalanceSnapshot
@@ -144,43 +143,45 @@ def cash_flow(
     to_date: date | None = Query(None),
     db: Session = Depends(get_tenant_db),
 ):
-    """Monthly balance changes by account type."""
+    """Monthly balance changes by account type: each account's last balance in the month (carried forward
+    from an earlier month when it has none that month), summed by type, minus the previous month's.
+    On a day with two sources the WalletFeed figure wins, as in latest_balances."""
     stmt = (
-        select(
-            year_month(BalanceSnapshot.snapshot_date).label("month"),
-            Account.account_type,
-            func.sum(BalanceSnapshot.balance).label("total"),
-        )
+        select(BalanceSnapshot.account_id, Account.account_type, BalanceSnapshot.snapshot_date,
+               BalanceSnapshot.balance, BalanceSnapshot.source, BalanceSnapshot.id)
         .join(Account, BalanceSnapshot.account_id == Account.id)
         .where(Account.is_active.is_(True))
-        .group_by("month", Account.account_type)
-        .order_by("month")
     )
-
-    if from_date:
-        stmt = stmt.where(BalanceSnapshot.snapshot_date >= from_date)
     if to_date:
         stmt = stmt.where(BalanceSnapshot.snapshot_date <= to_date)
+    rows = sorted(db.execute(stmt).all(), key=lambda r: (r.snapshot_date, r.source == "walletfeed", r.id))
 
-    rows = db.execute(stmt).all()
+    # account -> month -> its last balance that month (rows are sorted so the winner of a day comes last)
+    month_end: dict[str, dict[str, float]] = {}
+    types: dict[str, str] = {}
+    for r in rows:
+        month_end.setdefault(r.account_id, {})[r.snapshot_date.strftime("%Y-%m")] = float(r.balance or 0)
+        types[r.account_id] = r.account_type
+    months = sorted({m for per in month_end.values() for m in per})
 
-    # Structure: list of {month, types: {type: total}}
-    months_data: dict[str, dict[str, float]] = {}
-    for month, acct_type, total in rows:
-        if month not in months_data:
-            months_data[month] = {}
-        months_data[month][acct_type] = float(total) if total else 0.0
+    totals: dict[str, dict[str, float]] = {}
+    for acct, per in month_end.items():
+        last: float | None = None
+        for m in months:
+            if m in per:
+                last = per[m]
+            if last is not None:
+                by_type = totals.setdefault(m, {})
+                by_type[types[acct]] = by_type.get(types[acct], 0.0) + last
 
+    first_month = from_date.strftime("%Y-%m") if from_date else None
     result = []
-    sorted_months = sorted(months_data.keys())
     prev: dict[str, float] = {}
-    for month in sorted_months:
-        current = months_data[month]
-        changes: dict[str, float] = {}
-        all_types = set(current.keys()) | set(prev.keys())
-        for t in all_types:
-            changes[t] = round(current.get(t, 0.0) - prev.get(t, 0.0), 2)
-        result.append({"month": month, "changes": changes})
+    for month in months:
+        current = totals.get(month, {})
+        if first_month is None or month >= first_month:
+            changes = {t: round(current.get(t, 0.0) - prev.get(t, 0.0), 2) for t in set(current) | set(prev)}
+            result.append({"month": month, "changes": changes})
         prev = current
 
     return {"months": result}

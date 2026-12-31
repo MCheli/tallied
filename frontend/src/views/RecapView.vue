@@ -39,8 +39,9 @@ const SQL = `-- Spending in the week (same definition as everywhere: money out n
 SELECT category, -SUM(amount) AS spent
 FROM transactions
 WHERE date BETWEEN :week_start AND :week_end
-  AND ((amount < 0 AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment')))
+  AND ((amount < 0 AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment', 'Released hold')))
     OR (amount > 0 AND category IS NOT NULL AND lower(category) NOT IN ('paycheck', 'interest', 'tax refund', 'rewards')))
+  AND account_id NOT IN (SELECT id FROM accounts WHERE account_type LIKE 'loan_%')  -- escrow paid from a loan account
 GROUP BY category
 ORDER BY spent DESC`
 </script>
@@ -89,7 +90,7 @@ ORDER BY spent DESC`
           :label="r.spending_complete ? 'Spent' : 'Spent (too low)'"
           :value="compact(r.spending)"
           :subtitle="!r.spending_complete ? 'a bank\'s purchases are missing' : spendDelta == null ? 'no earlier weeks' : `${spendDelta >= 0 ? '+' : '−'}${Math.abs(Math.round(spendDelta))}% vs avg ${compact(r.prior_weekly_avg)}`"
-          info="Net spending in the week: money out minus refunds, with transfers and loan or card payments left out. The average is the four weeks before this one.&lt;br&gt;&lt;br&gt;When a bank link was down in the week (the red box above), that bank's purchases are missing and the total is too low until it is signed in again at SimpleFIN. For a card fed by WalletFeed (Settings, Apple Card), it is until WalletFeed on the iPhone sends again."
+          info="Net spending in the week: money out minus refunds, with transfers, loan or card payments and escrow paid from a loan account left out. The average is the four weeks before this one.&lt;br&gt;&lt;br&gt;When a bank link was down in the week (the red box above), that bank's purchases are missing and the total is too low until it is signed in again at SimpleFIN. For a card fed by WalletFeed (Settings, Apple Card), it is until WalletFeed on the iPhone sends again."
           :sql="SQL"
           :sqlTables="['transactions']"
         />

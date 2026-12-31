@@ -78,3 +78,29 @@ def test_email_categories_are_protected_and_bad_rules_rejected(client, db_sessio
     assert db_session.get(Transaction, "t2").category == "Vehicle Fees"
     r = client.post("/api/v1/transactions/category-rules", json={"pattern": "x", "match": "regex", "category": "A", "category_group": "B"})
     assert r.status_code == 422
+
+
+def test_one_group_per_category_whoever_writes_it(client, db_session):
+    """SPEND-CAT-002: a category already in use keeps its group when the owner, a rule or a feed writes it."""
+    from app.services.categorize import add_rule, canonical_group, set_category, update_transaction
+
+    db_session.add(Account(id="card", name="Card", account_type="credit_card", display_group="Credit Cards", include_in_nw=True, is_active=True))
+    db_session.add(CategoryRule(pattern="hardware barn", match="contains", category="Home Improvement", category_group="Housing", source="research"))
+    db_session.add_all([Transaction(id=f"p{i}", account_id="card", date=date(2026, 10, 1), amount=Decimal("-9"), merchant="Corner Pharmacy",
+                                    category="Pharmacy", category_group="Health", source="test") for i in range(3)])
+    db_session.add(Transaction(id="pw", account_id="card", date=date(2026, 10, 2), amount=Decimal("-9"), merchant="Clinic Pharmacy",
+                               category="Pharmacy", category_group="Health & Wellness", source="test"))
+    db_session.add(Transaction(id="x", account_id="card", date=date(2026, 10, 3), amount=Decimal("-30"), merchant="Lumber Yard", source="test"))
+    db_session.commit()
+
+    assert canonical_group(db_session, "Home Improvement", "Home") == "Housing"        # the rules' group wins
+    assert canonical_group(db_session, "Pharmacy", "Health & Wellness") == "Health"     # else the most common one
+    assert canonical_group(db_session, "Public Transit", "Auto & Transport") == "Auto & Transport"  # new: as proposed
+
+    txn = db_session.get(Transaction, "x")
+    update_transaction(db_session, txn, {"category": "Home Improvement", "category_group": "Home"})
+    assert (txn.category_group, txn.category_source) == ("Housing", "manual")
+    set_category(db_session, txn, "Pharmacy", "Health & Wellness", source="email")
+    assert txn.category_group == "Health"
+    rule, _n = add_rule(db_session, pattern="lumber", match="contains", category="Home Improvement", category_group="Home")
+    assert rule.category_group == "Housing"

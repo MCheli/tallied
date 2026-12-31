@@ -4,11 +4,16 @@ Spending = transactions with a negative amount whose category is not a transfer
 or a loan/credit-card payment, net of refunds (positive amounts in a spending category). Those categories move money between the
 household's own accounts (or pay a balance already counted elsewhere), so
 counting them would double-count the mortgage payment and card payments.
+
+Rows on a loan account itself (a mortgage's escrow disbursements for property tax and insurance, its
+interest and fees) are never spending: the loan payment from the household's own account already pays
+for them, so counting them as well would count that money twice.
 """
 from __future__ import annotations
 
-from sqlalchemy import and_, func, or_
+from sqlalchemy import and_, func, or_, select
 
+from app.models.account import Account
 from app.models.transaction import Transaction
 
 EXCLUDED_CATEGORIES = frozenset({
@@ -42,16 +47,26 @@ def _refund():
     )
 
 
+# Account types whose own rows are paid for by the loan payment (see the module docstring).
+LOAN_ACCOUNT_PREFIX = "loan_"
+
+
+def _not_on_a_loan_account():
+    loans = select(Account.id).where(Account.account_type.like(f"{LOAN_ACCOUNT_PREFIX}%"))
+    return or_(Transaction.account_id.is_(None), Transaction.account_id.notin_(loans))
+
+
 def spending_filter(stmt):
     """Restrict a Transaction query to spending rows: money out, net of refunds in the same categories.
 
     Sums over these rows are net spending; an uncategorized positive amount is never assumed to be a refund.
+    Rows on a loan account (escrow disbursements) are left out.
     """
     money_out = and_(
         Transaction.amount < 0,
         or_(Transaction.category.is_(None), Transaction.category.notin_(EXCLUDED_CATEGORIES)),
     )
-    return stmt.where(or_(money_out, _refund()))
+    return stmt.where(or_(money_out, _refund()), _not_on_a_loan_account())
 
 
 def is_spending_category(category: str | None) -> bool:

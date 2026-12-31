@@ -63,7 +63,7 @@ from app.models.wallet_feed import (
     WalletTransaction,
 )
 from app.services.balances import record_balance
-from app.services.categorize import PROTECTED_SOURCES, apply_rules, category_options
+from app.services.categorize import PROTECTED_SOURCES, apply_rules, canonical_group, category_options
 from app.services.crypto import decrypt_secret, encrypt_secret
 from app.services.providers.base import TYPE_TO_GROUP
 from app.services.spending_rules import EXCLUDED_CATEGORIES
@@ -300,6 +300,7 @@ class _Batch:
     touched: set[str] = field(default_factory=set)  # wallet transaction ids whose row may have changed
     new_ids: list[str] = field(default_factory=list)  # wallet transactions seen for the first time
     tombstones: list[str] = field(default_factory=list)  # wallet transactions deleted in this event
+    groups: dict[str, str] = field(default_factory=dict)  # category -> its one group (canonical_group)
     _options: list[tuple[str, str | None]] | None = None
 
     def options(self) -> list[tuple[str, str | None]]:
@@ -878,10 +879,11 @@ CATEGORY_MAP: dict[str, list[tuple[str, str]]] = {
     "entertainment": [("Entertainment & Recreation", "Entertainment")],
     "subscriptions": [("Streaming", "Entertainment"), ("Subscriptions", "Entertainment")],
     "utilities": [("Gas & Electric", "Bills & Utilities"), ("Utilities", "Bills & Utilities")],
-    "health": [("Health & Wellness", "Health & Wellness"), ("Pharmacy", "Health & Wellness")],
-    "services": [("Home Services", "Home"), ("Services", "Services")],
+    "health": [("Medical", "Health"), ("Pharmacy", "Health")],
+    "services": [("Home Services", "Housing"), ("Services", "Services")],
     "cash": [("Cash & ATM", "Cash & ATM")],
 }
+# Merchant category codes (ISO 18245). Groups are the ones the rules use; canonical_group has the last word.
 MCC_MAP: dict[str, list[tuple[str, str]]] = {
     "5411": [("Groceries", "Food & Dining")],
     "5300": [("Groceries", "Food & Dining")],
@@ -890,23 +892,37 @@ MCC_MAP: dict[str, list[tuple[str, str]]] = {
     "5541": [("Gas", "Auto & Transport")],
     "5542": [("Gas", "Auto & Transport")],
     "4121": [("Taxi & Rideshare", "Auto & Transport")],
+    "4111": [("Public Transit", "Auto & Transport")],     # commuter transport, ferries
+    "4112": [("Public Transit", "Auto & Transport")],     # passenger railways
     "4784": [("Tolls", "Auto & Transport")],
+    "7523": [("Parking", "Auto & Transport")],           # parking lots, garages, parking apps
+    "5531": [("Vehicle Parts", "Auto & Transport")],     # auto and home supply stores
+    "5533": [("Vehicle Parts", "Auto & Transport")],     # automotive parts and accessories
+    "7538": [("Auto Maintenance", "Auto & Transport")],  # auto service shops
     "7011": [("Hotels", "Travel")],
     "4814": [("Phone", "Bills & Utilities")],
     "4899": [("Internet & Cable", "Bills & Utilities")],
     "4900": [("Gas & Electric", "Bills & Utilities")],
-    "5912": [("Pharmacy", "Health & Wellness")],
-    "8021": [("Dentist", "Health & Wellness")],
-    "7997": [("Fitness", "Health & Wellness")],
-    "5200": [("Home Improvement", "Home")],
-    "5211": [("Home Improvement", "Home")],
-    "5251": [("Home Improvement", "Home")],
-    "5712": [("Furniture", "Home")],
+    "5912": [("Pharmacy", "Health")],
+    "8011": [("Medical", "Health")],
+    "8021": [("Dentist", "Health")],
+    "8049": [("Medical", "Health")],                     # podiatrists, chiropractors
+    "7997": [("Fitness", "Health")],
+    "5200": [("Home Improvement", "Housing")],
+    "5211": [("Home Improvement", "Housing")],
+    "5251": [("Home Improvement", "Housing")],
+    "7349": [("Home Services", "Housing")],               # cleaning and maintenance services
+    "5712": [("Household", "Housing")],                   # furniture and home furnishings
     "5732": [("Electronics", "Shopping")],
+    "5734": [("Software & AI", "Software & Subscriptions")],   # computer software stores
+    "5817": [("Software & AI", "Software & Subscriptions")],   # digital goods: applications
+    "5192": [("Books & Media", "Shopping")],              # books, periodicals, newspapers
+    "5942": [("Books & Media", "Shopping")],              # book stores
     "5651": [("Clothing", "Shopping")],
     "5661": [("Clothing", "Shopping")],
     "5691": [("Clothing", "Shopping")],
     "5699": [("Clothing", "Shopping")],
+    "8398": [("Donations", "Gifts & Donations")],         # charitable and social service organizations
     "0742": [("Pets", "Pets")],
     "5995": [("Pets", "Pets")],
 }
@@ -935,10 +951,14 @@ def _pick(b: _Batch, candidates: list[tuple[str, str]]) -> tuple[str, str] | Non
     if not candidates:
         return None
     have = {c for c, _g in b.options()}
-    for c, g in candidates:
-        if c in have:
-            return c, g
-    return candidates[0]
+    c, g = next(((c, g) for c, g in candidates if c in have), candidates[0])
+    if c not in b.groups:
+        b.groups[c] = canonical_group(b.db, c, g) or g
+    return c, b.groups[c]
+
+
+def _is_apple_cash(wa: WalletAccount) -> bool:
+    return wa.account_type == "asset" and _norm(wa.name) == "apple cash"
 
 
 def _fallback(b: _Batch, wa: WalletAccount, wt: WalletTransaction, row: Transaction) -> tuple[str, str] | None:
@@ -948,6 +968,11 @@ def _fallback(b: _Batch, wa: WalletAccount, wt: WalletTransaction, row: Transact
         return "Transfer", "Transfers"
     if kind == "reward":
         return _pick(b, [("Rewards", "Income")])
+    if ftype == "withdrawal" and wa.account_type == "asset" and wt.amount is not None and wt.amount < 0:
+        return _pick(b, [("Transfer", "Transfers")])      # money moved out to the owner's bank account
+    if (ftype == "deposit" and _is_apple_cash(wa) and wt.amount is not None and wt.amount > 0
+            and not t.get("merchant_name")):
+        return _pick(b, [("Rewards", "Income")])          # Daily Cash from the card: a reward, not pay
     if wt.amount is not None and wt.amount > 0 and ftype in ("interest", "dividend", "deposit", "directDeposit"):
         return _pick(b, [("Interest", "Income")] if ftype in ("interest", "dividend") else [("Deposit", "Income")])
     candidates = MCC_MAP.get(str(t.get("merchant_category_code") or ""), []) + CATEGORY_MAP.get(str(t.get("category") or ""), [])
@@ -999,6 +1024,22 @@ def _categorize(b: _Batch) -> None:
             row.category, row.category_group = picked
             row.category_source = CATEGORY_SOURCE
     db.flush()
+
+
+def rederive_categories(db: Session, now: datetime | None = None) -> int:
+    """Re-run rules and the category/MCC fallback over every imported WalletFeed row whose category WalletFeed
+    chose (or that has none), after the maps above change. Rows set by hand, by a receipt, from the diary
+    or by a rule are left alone. Does not commit. Returns how many rows changed category."""
+    _lock(db)
+    b = _Batch(db=db, now=now or _utcnow())
+    ids = db.execute(select(WalletTransaction.id).where(WalletTransaction.deleted_at.is_(None))).scalars().all()
+    rows = {wid: db.get(Transaction, TXN_PREFIX + wid) for wid in ids}
+    before = {wid: (r.category, r.category_group) for wid, r in rows.items() if r is not None}
+    b.touched = set(before)
+    _categorize(b)
+    changed = sum(1 for wid, was in before.items() if (rows[wid].category, rows[wid].category_group) != was)
+    logger.info("WalletFeed: re-derived categories, %d row(s) changed", changed)
+    return changed
 
 
 def _carry_categories(b: _Batch) -> None:

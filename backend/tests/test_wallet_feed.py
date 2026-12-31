@@ -397,6 +397,65 @@ def test_merchant_rules_come_first_and_a_new_rule_replaces_walletfeeds_guess(fee
     assert db.get(Transaction, "walletfeed-" + uber["id"]).category == "Commute"
 
 
+def test_apple_cash_withdrawals_are_transfers_and_daily_cash_is_a_reward(feed):
+    """FEED-WALLET-006: money moved from Apple Cash to the bank is a transfer; Daily Cash is a reward, not pay."""
+    p, db = feed.phone, feed.db
+    out = p.txn(amount=-40, when=at(4), merchant="Withdrawal", category="other", mcc=None, ftype="withdrawal", account_id=APPLE_CASH_ID)
+    daily = p.txn(amount=1.12, when=at(3), merchant="Deposit", category="other", mcc=None, ftype="deposit", account_id=APPLE_CASH_ID)
+    for t in (out, daily):
+        t["merchant_name"] = None
+        ok(feed, p.created(t))
+    assert feed.client.put(f"/api/v1/wallet-feed/accounts/{APPLE_CASH_ID}", json={"handling": "new"}).status_code == 200
+    got = {t["id"]: db.get(Transaction, "walletfeed-" + t["id"]) for t in (out, daily)}
+    assert (got[out["id"]].category, got[out["id"]].category_group) == ("Transfer", "Transfers")
+    assert (got[daily["id"]].category, got[daily["id"]].category_group) == ("Rewards", "Income")
+    local = "walletfeed-account-" + APPLE_CASH_ID
+    assert _spent(db, local) == Decimal("0")
+
+
+@pytest.mark.parametrize("merchant,category,mcc,expected", [
+    ("Springfield Food Bank", "services", "8398", ("Donations", "Gifts & Donations")),
+    ("Oak Street Auto Parts", "shopping", "5533", ("Vehicle Parts", "Auto & Transport")),
+    ("Metro Transit", "travel", "4111", ("Public Transit", "Auto & Transport")),
+    ("Downtown Parking", "transport", "7523", ("Parking", "Auto & Transport")),
+    ("Notes App", "subscriptions", "5817", ("Software & AI", "Software & Subscriptions")),
+    ("Trail Maps Pro", "shopping", "5734", ("Software & AI", "Software & Subscriptions")),
+    ("Septic Services Co", "services", "7349", ("Home Services", "Housing")),
+    ("Back Clinic", "health", "8049", ("Medical", "Health")),
+    ("Corner Pharmacy", "health", "5912", ("Pharmacy", "Health")),
+    ("Hardware Barn", "shopping", "5251", ("Home Improvement", "Housing")),
+])
+def test_merchant_codes_pick_the_category_the_household_uses(feed, merchant, category, mcc, expected):
+    """FEED-WALLET-006: charities are donations, auto parts are vehicle parts, transit, parking and apps
+    are not shopping or streaming, and each category lands in the one group the household uses."""
+    p, db = feed.phone, feed.db
+    t = p.txn(amount=-42, when=at(2), merchant=merchant, category=category, mcc=mcc)
+    ok(feed, p.created(t))
+    row = db.get(Transaction, "walletfeed-" + t["id"])
+    assert (row.category, row.category_group, row.category_source) == (*expected, "walletfeed")
+
+
+def test_rederiving_fixes_rows_categorized_by_the_old_maps_and_leaves_the_rest(feed):
+    """FEED-WALLET-006: wallet_feed.rederive_categories re-runs rules and the maps over WalletFeed's own guesses."""
+    p, db = feed.phone, feed.db
+    gift = p.txn(amount=-25, when=at(9), merchant="Springfield Food Bank", category="services", mcc="8398")
+    parts = p.txn(amount=-60, when=at(8), merchant="Oak Street Auto Parts", category="shopping", mcc="5533")
+    mine = p.txn(amount=-18, when=at(7), merchant="Oak Street Auto Parts", category="shopping", mcc="5533")
+    for t in (gift, parts, mine):
+        ok(feed, p.created(t))
+    old = {gift["id"]: ("Home Services", "Home", "walletfeed"), parts["id"]: ("Shopping", "Shopping", "walletfeed"),
+           mine["id"]: ("Hobbies", "Shopping", "manual")}
+    for tid, (c, g, src) in old.items():   # what the maps used to say, and one the owner set by hand
+        row = db.get(Transaction, "walletfeed-" + tid)
+        row.category, row.category_group, row.category_source = c, g, src
+    db.commit()
+    assert wallet_feed.rederive_categories(db) == 2
+    db.commit()
+    got = {tid: (r.category, r.category_group) for tid in old for r in [db.get(Transaction, "walletfeed-" + tid)]}
+    assert got == {gift["id"]: ("Donations", "Gifts & Donations"), parts["id"]: ("Vehicle Parts", "Auto & Transport"),
+                   mine["id"]: ("Hobbies", "Shopping")}
+
+
 # ── Which account, and taking over from SimpleFIN ────────────────────────────
 
 def _simplefin_sync(db, accounts: list[ProviderAccount]):
