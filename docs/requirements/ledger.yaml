@@ -1396,6 +1396,22 @@ requirements:
     notes:
       - "2026-12-31: in progress only for the tour screenshot of the event editor (no browser in the agent's sandbox)."
 
+  - id: TXN-BANKDATE-001
+    title: A synced transaction can count on another day than the bank's, and syncs keep it there
+    job: understand
+    area: spending
+    priority: p1
+    done_means:
+      - "transactions.bank_date (migration 0014bankdate over every tenant schema, empty for every existing row) keeps the bank's own date when the owner moves a SimpleFIN or WalletFeed row to another day (update_transaction, the first time); moving it back to the bank's date clears it; rows without a bank just change date. date stays the day the row counts on for every report."
+      - "Syncs (SimpleFIN and WalletFeed) put the provider's date in bank_date for a moved row and keep its date, while amount, merchant and pending still follow the bank. Matching against stored rows uses the bank's day (coalesce(bank_date, date)): a reconnect's re-sent row, released-hold windows and twins, WalletFeed take-overs and leftovers, and bank-link health's payment matching. The transaction response carries bank_date, and the transaction table shows 'Bank date: ...' under a moved row's date."
+    status: done
+    evidence:
+      - backend/tests/test_bank_date.py::test_a_moved_row_keeps_its_day_while_syncs_keep_updating_the_rest
+      - backend/tests/test_bank_date.py::test_a_reconnect_resending_the_row_under_a_new_id_does_not_add_a_second_copy
+      - backend/tests/test_bank_date.py::test_moving_it_back_to_the_bank_date_clears_it_and_rows_without_a_bank_just_move
+      - backend/tests/test_bank_date.py::test_released_hold_marking_judges_a_moved_row_by_the_bank_date
+      - backend/tests/test_e2e/test_migrations.py::test_0014_adds_the_bank_date_to_every_tenant_and_downgrades
+
   - id: LOOK-NW-004
     title: Vested company shares count in net worth and liquid net worth
     job: look

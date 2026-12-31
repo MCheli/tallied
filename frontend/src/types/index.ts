@@ -34,6 +34,8 @@ export interface Transaction {
   source: string | null
   /** Who set the category: "rule:research", "rule:manual", "email", "diary", "manual", or null. */
   category_source?: string | null
+  /** The bank's own date when the owner moved the row to another day (date is the day it counts on) */
+  bank_date?: string | null
   created_at: string | null
 }
 

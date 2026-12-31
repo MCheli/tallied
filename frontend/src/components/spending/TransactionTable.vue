@@ -144,7 +144,7 @@ const totalPages = computed(() => Math.ceil(props.total / props.pageSize))
         </thead>
         <tbody>
           <tr v-for="tx in transactions" :key="tx.id" class="hover:bg-gray-50 dark:hover:bg-gray-800">
-            <td class="text-gray-600 dark:text-gray-400 whitespace-nowrap">{{ date(tx.date) }}</td>
+            <td class="text-gray-600 dark:text-gray-400 whitespace-nowrap">{{ date(tx.date) }}<div v-if="tx.bank_date" class="text-xs text-gray-400" data-testid="bank-date">Bank date: {{ date(tx.bank_date) }}</div></td>
             <td class="text-gray-900 dark:text-white max-w-[12rem] truncate" :title="tx.merchant || ''">{{ tx.merchant || dash }}</td>
             <td class="text-gray-500 dark:text-gray-400 text-xs whitespace-nowrap max-w-[10rem] truncate">{{ accountLabel(tx.account_id) }}</td>
             <td class="text-gray-600 dark:text-gray-400 whitespace-nowrap align-top">

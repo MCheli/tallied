@@ -25,7 +25,7 @@ from decimal import Decimal
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, bank_day, bank_day_column
 from app.services.categorize import PROTECTED_SOURCES
 from app.services.spending_rules import RELEASED_HOLD_CATEGORY
 
@@ -117,7 +117,8 @@ def _twin(db: Session, txn: Transaction, fetched_ids: set[str]) -> Transaction |
     merchant = (txn.merchant or "").strip().lower()
     rows = db.execute(select(Transaction).where(
         Transaction.account_id == txn.account_id, Transaction.id != txn.id, Transaction.id.in_(fetched_ids),
-        Transaction.date >= txn.date - timedelta(days=TWIN_DAYS), Transaction.date <= txn.date + timedelta(days=TWIN_DAYS),
+        bank_day_column() >= bank_day(txn) - timedelta(days=TWIN_DAYS),
+        bank_day_column() <= bank_day(txn) + timedelta(days=TWIN_DAYS),
     )).scalars().all()
     found = [r for r in rows
              if not r.pending and (r.merchant or "").strip().lower() == merchant
@@ -144,7 +145,7 @@ def mark_released(db: Session, provider: str, accounts: list[FetchedAccount], wa
         rows = db.execute(select(Transaction).where(
             Transaction.account_id == acct.account_id, Transaction.pending.is_(True),
             Transaction.id.like(prefix + "%"), Transaction.id.notin_(acct.transaction_ids),
-            Transaction.date >= earliest, Transaction.date <= latest,
+            bank_day_column() >= earliest, bank_day_column() <= latest,
         )).scalars().all()
         for txn in rows:
             # Marked before: leave it, also when the owner has since given it a category by hand.
