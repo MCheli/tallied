@@ -159,3 +159,43 @@ def test_0012_adds_the_pending_flag_to_every_tenant_and_downgrades(scratch_datab
         command.upgrade(cfg, "head")
     finally:
         engine.dispose()
+
+
+def test_0013_adds_the_credit_mark_to_every_tenant_and_downgrades(scratch_database, monkeypatch):
+    """0013creditmark adds accounts.credit_balance_mark in each tenant schema, empty for existing accounts."""
+    from app.config import settings
+    from app.database import Base
+    from app.services.tenant_service import tenant_tables
+
+    monkeypatch.setattr(settings, "database_url", scratch_database)
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    command.upgrade(cfg, "0012pending")
+    engine = create_engine(scratch_database)
+
+    def has_mark(conn, schema):
+        return conn.execute(text(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = :s "
+            "AND table_name = 'accounts' AND column_name = 'credit_balance_mark'"), {"s": schema}).scalar() == 1
+
+    try:
+        with engine.begin() as conn:
+            for schema in ("tenant_migtest01", "tenant_migtest02"):
+                conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+                conn.execute(text(f'SET search_path TO "{schema}"'))
+                Base.metadata.create_all(bind=conn, tables=tenant_tables())
+                conn.execute(text("ALTER TABLE accounts DROP COLUMN credit_balance_mark"))  # the pre-0013 shape
+                conn.execute(text("INSERT INTO accounts (id, name, account_type, display_group, include_in_nw, is_active) "
+                                  "VALUES ('visa', 'Rewards Visa', 'credit_card', 'Credit Cards', true, true)"))
+            conn.execute(text("SET search_path TO public"))
+        command.upgrade(cfg, "head")
+        with engine.connect() as conn:
+            for schema in ("tenant_migtest01", "tenant_migtest02"):
+                assert has_mark(conn, schema)
+                assert conn.execute(text(f'SELECT credit_balance_mark FROM "{schema}".accounts')).scalar() is None
+        command.downgrade(cfg, "0012pending")
+        with engine.connect() as conn:
+            assert not has_mark(conn, "tenant_migtest01")
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()

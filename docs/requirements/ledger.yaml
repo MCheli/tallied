@@ -1340,6 +1340,25 @@ requirements:
     notes:
       - "2026-12-30: SimpleFIN sends pending rows with posted 0 and a transacted_at, and the posted version arrives under a new id; the old pending ids simply stop coming. Auction bid deposits that were released and charges re-sent under new ids had been counting as spending since the spring."
 
+  - id: ACCT-CREDIT-001
+    title: A card credit that the feed sends as owed can be marked, and the mark lasts only while the figure holds
+    job: feed
+    area: settings
+    priority: p1
+    visible: true
+    done_means:
+      - "Settings, Accounts: a card whose latest balance is shown as owed offers 'This is a credit' with an InfoTooltip saying what it does and when it stops; a marked card shows 'credit, as marked' with an undo; a failure says so and shows nothing as marked. POST/DELETE /accounts/{id}/credit-mark call services/card_credit.py: only a credit_card with a negative latest balance can be marked; the mark (accounts.credit_balance_mark, migration 0013creditmark over every tenant schema) is that figure, and the newest snapshot becomes positive."
+      - "While the feed sends the same absolute figure, the sync stores it as positive. The first different figure is stored as sent, the mark is removed, and the sync job carries a warning ending '; the mark that it is a credit was removed.', which bank-link health ignores (it is the scheduler's note, not the bank's)."
+    status: in_progress
+    evidence:
+      - backend/tests/test_card_credit.py::test_the_owner_marks_a_card_credit_and_net_worth_counts_it_as_money_owed_to_them
+      - backend/tests/test_card_credit.py::test_the_sync_keeps_the_credit_while_the_figure_holds_and_drops_the_mark_when_it_changes
+      - backend/tests/test_e2e/test_migrations.py::test_0013_adds_the_credit_mark_to_every_tenant_and_downgrades
+      - frontend/tests/accounts-credit-mark.spec.ts#offers the mark only on a card shown as owed, and shows the marked credit with an undo
+      - frontend/tests/accounts-credit-mark.spec.ts#says so when marking fails instead of showing it as marked
+    notes:
+      - "2026-12-31: a card feed sent a 276-dollar credit as owed for three statements; nothing in the feed (balance or available balance) tells a credit from a debt, so the owner says so. In progress only for the tour screenshot of the Accounts tab: the agent's sandbox could not start a browser."
+
   - id: LOOK-NW-004
     title: Vested company shares count in net worth and liquid net worth
     job: look
@@ -1509,6 +1528,7 @@ requirements:
     done_means:
       - "spending_builder weighs each account by its own history: an account whose first transaction is within 45 days of the start of the 12-month window counts as a full year, a younger one is scaled by 12 / its months. A card with years of history no longer hides months missing on another. A card that replaced one of the same type (the old card's last transaction within 45 days of the new card's first, and nothing on the old card for 45 days) continues the old card's history instead of being scaled."
       - "covered_months is the shortest scaled history; scaled_accounts lists each scaled account with its months, and the Spending builder names them."
+      - "The starting point's spending_last_12m (used for a job-loss year when no living spending is set) is the builder's per-account scaled figure, not the raw sum."
     status: done
     evidence:
       - backend/tests/test_api/test_planning_v2.py::test_scaling_is_per_account_so_a_long_history_on_one_card_does_not_hide_a_short_one

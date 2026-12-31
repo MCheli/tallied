@@ -176,6 +176,8 @@ def test_scaling_is_per_account_so_a_long_history_on_one_card_does_not_hide_a_sh
     assert b["trailing_total"] == round(old + new * 12 / covered, 0)
     assert b["covered_months"] == round(covered, 1)
     assert b["scaled_accounts"] == [{"account_id": "shortcard", "name": "shortcard card", "months": round(covered, 1)}]
+    sp = client.get(f"/api/v1/plans/{plan['id']}/outlook", params={"analysis": "false"}).json()["starting_point"]
+    assert sp["spending_last_12m"] == b["trailing_total"]   # the starting point uses the same per-account scaling
 
 
 def test_a_replaced_card_continues_the_old_cards_history(client, db_session, born_30):

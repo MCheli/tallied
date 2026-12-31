@@ -86,8 +86,10 @@ WALLET_REMEDY = "open WalletFeed on the iPhone"
 DOWN_PREFIX = "BANK LINK DOWN:"
 RESTORED_PREFIX = "BANK LINK RESTORED:"
 
-# The scheduler adds this note to a job's warnings itself; it is not the provider's warning.
+# The scheduler adds these notes to a job's warnings itself; they are not the provider's warnings.
 RECONNECTED_SUFFIX = " was reconnected; its history was kept."
+CREDIT_MARK_DROPPED_SUFFIX = "; the mark that it is a credit was removed."  # services/card_credit.py
+SCHEDULER_NOTE_SUFFIXES = (RECONNECTED_SUFFIX, CREDIT_MARK_DROPPED_SUFFIX)
 
 
 def _utcnow() -> datetime:
@@ -151,7 +153,7 @@ def _banks(db: Session) -> dict[str, _Bank]:
 
 
 def _names_bank(warnings: list | None, key: str) -> bool:
-    return any(key in _norm(str(w)) for w in (warnings or []) if not str(w).endswith(RECONNECTED_SUFFIX))
+    return any(key in _norm(str(w)) for w in (warnings or []) if not str(w).endswith(SCHEDULER_NOTE_SUFFIXES))
 
 
 def _last_transaction(db: Session, configs: list[SimpleFinAccountConfig]) -> date | None:

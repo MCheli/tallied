@@ -22,7 +22,7 @@ from app.models.account import Account
 from app.models.balance import BalanceSnapshot
 from app.models.sync_job import SyncJob
 from app.models.transaction import Transaction
-from app.services import bank_link_health, released_holds, wallet_feed
+from app.services import bank_link_health, card_credit, released_holds, wallet_feed
 from app.services.categorize import apply_rules
 from app.services.providers import ALL_PROVIDERS, get_provider
 from app.services.providers.base import ProviderError, type_and_group_for
@@ -116,17 +116,18 @@ async def sync_tenant(schema: str, provider_name: str) -> dict:
 
                 if cfg.sync_balances and acct.balance is not None:
                     snap_date = acct.balance_date or today
+                    balance = card_credit.stored_balance(local_acct, acct.balance, warnings)
                     existing = db.query(BalanceSnapshot).filter(
                         BalanceSnapshot.account_id == local_id,
                         BalanceSnapshot.snapshot_date == snap_date,
                         BalanceSnapshot.source == provider.name,
                     ).first()
                     if existing:
-                        existing.balance = acct.balance
+                        existing.balance = balance
                     else:
                         db.add(BalanceSnapshot(
                             account_id=local_id, snapshot_date=snap_date,
-                            balance=acct.balance, source=provider.name,
+                            balance=balance, source=provider.name,
                         ))
                     balances_synced += 1
 

@@ -324,6 +324,10 @@ export const api = {
     fetchJson<AccountWithBalance>('/accounts/', { method: 'POST', body: JSON.stringify(data) }),
   updateAccount: (id: string, data: Record<string, unknown>) =>
     fetchJson<AccountWithBalance>(`/accounts/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+  markCardCredit: (id: string) =>
+    fetchJson<AccountWithBalance>(`/accounts/${id}/credit-mark`, { method: 'POST' }),
+  clearCardCredit: (id: string) =>
+    fetchJson<AccountWithBalance>(`/accounts/${id}/credit-mark`, { method: 'DELETE' }),
   getAccountRelatedCounts: (id: string) =>
     fetchJson<Record<string, number>>(`/accounts/${id}/related-counts`),
   deleteAccount: (id: string, cascade: boolean = false) =>
