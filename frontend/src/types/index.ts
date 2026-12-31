@@ -441,6 +441,9 @@ export interface StartingPoint {
   roth_basis: number
   home_value: number
   mortgage_balance: number
+  /** "synced": the linked mortgage account's newest balance; "entered": the Property page; "none" */
+  mortgage_balance_source?: string
+  mortgage_balance_as_of?: string | null
   mortgage_payment_monthly: number
   escrow_monthly: number
   mortgage_rate: number
@@ -482,6 +485,8 @@ export interface SpendingBuilder {
   projects_observed?: number
   spikes_outside_projects?: number
   covered_months?: number
+  /** Accounts with less than a year of history, each scaled to a year on its own */
+  scaled_accounts?: { account_id: string | null; name: string; months: number }[]
   median_month: number
   monthly: { month: string; total: number }[]
   uncategorised: number

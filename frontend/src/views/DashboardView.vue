@@ -165,8 +165,9 @@ LIMIT 4`,
 SELECT date, -SUM(amount) AS spent
 FROM transactions
 WHERE date >= date_trunc('month', current_date) - interval '1 month'
-  AND ((amount < 0 AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment')))
+  AND ((amount < 0 AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment', 'Released hold')))
     OR (amount > 0 AND category IS NOT NULL AND lower(category) NOT IN ('paycheck', 'interest', 'tax refund', 'rewards')))
+  AND account_id NOT IN (SELECT id FROM accounts WHERE account_type LIKE 'loan_%')  -- escrow paid from a loan account
 GROUP BY date
 ORDER BY date`,
 
@@ -174,8 +175,9 @@ ORDER BY date`,
 SELECT category, SUM(amount) AS total, COUNT(*) AS count
 FROM transactions
 WHERE amount < 0
-  AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment'))
+  AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment', 'Released hold'))
   AND date BETWEEN current_date - interval '30 days' AND current_date
+  AND account_id NOT IN (SELECT id FROM accounts WHERE account_type LIKE 'loan_%')  -- escrow paid from a loan account
 GROUP BY category
 ORDER BY SUM(amount)`,
 }
@@ -259,7 +261,7 @@ ORDER BY SUM(amount)`,
             :loading="pace.loading.value"
             :empty="!pace.loading.value && !pace.data.value"
             :empty-text="pace.error.value ? `Could not load spending: ${pace.error.value}` : 'No spending yet'"
-            info="Running total of spending by day of the month: this month so far against all of last month, so a line above the grey one means spending is ahead of last month's pace. Spending is money out net of refunds; transfers and loan or card payments are left out (same as the Spending page).&lt;br&gt;&lt;br&gt;&lt;strong&gt;Source:&lt;/strong&gt; transactions, summed by day."
+            info="Running total of spending by day of the month: this month so far against all of last month, so a line above the grey one means spending is ahead of last month's pace. Spending is money out net of refunds; transfers, loan or card payments and escrow paid from a loan account are left out (same as the Spending page).&lt;br&gt;&lt;br&gt;&lt;strong&gt;Source:&lt;/strong&gt; transactions, summed by day."
             :sql="SQL.monthPace"
             :sqlTables="['transactions']"
           >
@@ -367,7 +369,7 @@ ORDER BY SUM(amount)`,
           :loading="spending.loading.value"
           :empty="!spending.loading.value && topSpending.length === 0"
           :empty-text="spending.error.value ? `Could not load spending: ${spending.error.value}` : 'No spending recorded in the last 30 days'"
-          info="Top five categories by amount spent in the last 30 days. Spending means negative transactions; transfers and loan or card payments are excluded, income is never counted.&lt;br&gt;&lt;br&gt;&lt;strong&gt;Source:&lt;/strong&gt; transactions in the window, grouped by category (SimpleFIN, email receipts, manual)."
+          info="Top five categories by amount spent in the last 30 days. Spending means negative transactions; transfers, loan or card payments and escrow paid from a loan account are excluded, income is never counted.&lt;br&gt;&lt;br&gt;&lt;strong&gt;Source:&lt;/strong&gt; transactions in the window, grouped by category (SimpleFIN, email receipts, manual)."
           :sql="SQL.spending30d"
           :sqlTables="['transactions']"
         >

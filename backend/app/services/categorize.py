@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.account import Account
@@ -83,9 +83,26 @@ def apply_rules(db: Session, transaction_ids: Iterable[str] | None = None, *, re
     return changed
 
 
+def canonical_group(db: Session, category: str | None, proposed: str | None) -> str | None:
+    """One group per category: the group the rules give it (the most common one if they differ), else the
+    group most transactions with it already have, else the one proposed. Keeps Home Improvement, say, from
+    ending up under two groups because two writers spelled the group differently."""
+    if not category:
+        return proposed
+    for model in (CategoryRule, Transaction):
+        row = db.execute(
+            select(model.category_group, func.count().label("n"))
+            .where(model.category == category, model.category_group.is_not(None), model.category_group != "")
+            .group_by(model.category_group).order_by(func.count().desc(), model.category_group).limit(1)
+        ).first()
+        if row is not None:
+            return row[0]
+    return proposed
+
+
 def set_category(db: Session, txn: Transaction, category: str | None, category_group: str | None, source: str = "manual") -> None:
     """The owner's (or a receipt's) category; rules never overwrite it."""
-    txn.category, txn.category_group = category, category_group
+    txn.category, txn.category_group = category, canonical_group(db, category, category_group)
     txn.category_source = source if category else None
 
 
@@ -102,8 +119,9 @@ def add_rule(db: Session, *, pattern: str, match: str, category: str, category_g
     """Create a rule and re-derive every rule-set or uncategorized transaction. Does not commit."""
     if match not in _MATCH_ORDER:
         raise ValueError(f"match must be one of {sorted(_MATCH_ORDER)}")
+    group = canonical_group(db, category.strip(), category_group.strip()) or category_group.strip()
     rule = CategoryRule(pattern=pattern.strip(), match=match, category=category.strip(),
-                        category_group=category_group.strip(), account_type=account_type,
+                        category_group=group, account_type=account_type,
                         direction=direction, source=source, note=note, priority=priority)
     db.add(rule)
     db.flush()
@@ -113,6 +131,8 @@ def add_rule(db: Session, *, pattern: str, match: str, category: str, category_g
 def update_transaction(db: Session, txn: Transaction, changes: dict) -> Transaction:
     """Apply edits from the owner. A category chosen by hand is marked manual so rules leave it alone."""
     category_changed = "category" in changes or "category_group" in changes
+    if changes.get("category"):
+        changes = {**changes, "category_group": canonical_group(db, changes["category"], changes.get("category_group"))}
     for key, value in changes.items():
         setattr(txn, key, value)
     if category_changed:

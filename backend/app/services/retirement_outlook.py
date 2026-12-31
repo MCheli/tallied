@@ -27,6 +27,7 @@ from app.models.planning import ContributionConfig, HouseholdProfile, PlanVersio
 from app.models.property import Mortgage
 from app.models.retirement import RetirementAccount
 from app.models.transaction import Transaction
+from app.services.balances import latest_balances, normalize_group
 from app.services.compensation import comp_split, latest_w2
 from app.services.plan_assumptions import ASSUMPTIONS, BY_KEY
 from app.services.spending_rules import spending_filter
@@ -118,26 +119,37 @@ def milestones(birth_date: date) -> list[dict]:
 # Starting point
 # ---------------------------------------------------------------------------
 def _latest_balances_by_group(db: Session) -> tuple[dict[str, float], date | None]:
-    latest = (
-        select(BalanceSnapshot.account_id, func.max(BalanceSnapshot.snapshot_date).label("d"))
-        .group_by(BalanceSnapshot.account_id)
-        .subquery()
-    )
-    rows = db.execute(
-        select(Account.display_group, func.sum(BalanceSnapshot.balance), func.max(BalanceSnapshot.snapshot_date))
-        .join(latest, Account.id == latest.c.account_id)
-        .join(BalanceSnapshot, (BalanceSnapshot.account_id == Account.id) & (BalanceSnapshot.snapshot_date == latest.c.d))
-        .where(Account.is_active.is_(True), Account.include_in_nw.is_(True))
-        .group_by(Account.display_group)
-    ).all()
+    """Net worth by display group from the newest balance per account (services/balances.latest_balances:
+    one row per account even when two sources wrote the same day)."""
     out: dict[str, float] = {}
     as_of: date | None = None
-    for group, total, d in rows:
-        key = (group or "other").lower().replace(" ", "_")
-        out[key] = out.get(key, 0.0) + float(total or 0)
-        if d and (as_of is None or d > as_of):
-            as_of = d
+    for row in latest_balances(db):
+        if not row.include_in_nw:
+            continue
+        key = normalize_group(row.display_group or "other")
+        out[key] = out.get(key, 0.0) + row.balance
+        if row.as_of and (as_of is None or row.as_of > as_of):
+            as_of = row.as_of
     return out, as_of
+
+
+def mortgage_balance_now(db: Session, mortgage: Mortgage | None) -> tuple[float, str, date | None]:
+    """What is owed on the mortgage: the newest balance of its linked account (the bank feed), else the
+    balance typed in on the Property page. Returns (amount owed, "synced" | "entered" | "none", as of)."""
+    if mortgage is None:
+        return 0.0, "none", None
+    if mortgage.account_id:
+        snap = db.execute(
+            select(BalanceSnapshot.balance, BalanceSnapshot.snapshot_date)
+            .where(BalanceSnapshot.account_id == mortgage.account_id)
+            .order_by(BalanceSnapshot.snapshot_date.desc(), (BalanceSnapshot.source == "walletfeed").desc(),
+                      BalanceSnapshot.id.desc())
+            .limit(1)
+        ).first()
+        if snap is not None and snap.balance is not None:
+            return abs(float(snap.balance)), "synced", snap.snapshot_date
+    as_of = mortgage.updated_at.date() if mortgage.updated_at else None
+    return float(mortgage.current_balance or 0), "entered", as_of
 
 
 def _company_price(db: Session, symbol: str) -> float | None:
@@ -158,7 +170,7 @@ def starting_point(db: Session, birth_date: date, today: date | None = None) -> 
     split = comp_split(db, w2)
 
     mortgage = db.execute(select(Mortgage).order_by(Mortgage.updated_at.desc()).limit(1)).scalar_one_or_none()
-    mortgage_balance = float(mortgage.current_balance or 0) if mortgage else 0.0
+    mortgage_balance, mortgage_source, mortgage_as_of = mortgage_balance_now(db, mortgage)
     home_equity = groups.get("home_equity", 0.0)
     home_value = home_equity + mortgage_balance if (home_equity or mortgage_balance) else 0.0
     payment = float(mortgage.monthly_payment) if mortgage else 0.0
@@ -241,6 +253,8 @@ def starting_point(db: Session, birth_date: date, today: date | None = None) -> 
         "roth_basis": round(min(roth_basis, household.retirement), 2),
         "home_value": round(home_value, 2),
         "mortgage_balance": round(mortgage_balance, 2),
+        "mortgage_balance_source": mortgage_source,
+        "mortgage_balance_as_of": mortgage_as_of.isoformat() if mortgage_as_of else None,
         "mortgage_payment_monthly": payment,
         "escrow_monthly": escrow,
         "mortgage_rate": household.mortgage_rate,
@@ -274,6 +288,39 @@ PROJECT_CATEGORIES = ("home improvement", "home services", "vehicle purchase", "
 BLS_CE = {"year": 2024, "all": 78_535, "age_65_plus": 61_432, "age_65_74": 65_354, "age_75_plus_2023": 53_031}
 
 
+HANDOFF_DAYS = 45  # a card replaced by a new one: the new card's first charge comes this soon after the old one's last
+
+
+def history_coverage(db: Session, since: date, today: date) -> dict[str | None, float]:
+    """Months of history each account brings to the year ending `today` (12 when it reaches back to about the
+    start). An account that took over from one of the same type that stopped (a replaced card: the old one's
+    last transaction within HANDOFF_DAYS before or after the new one's first, and nothing on the old one since)
+    continues that account's history instead of counting as new."""
+    spans = {acct: (first, last) for acct, first, last in db.execute(
+        select(Transaction.account_id, func.min(Transaction.date), func.max(Transaction.date))
+        .group_by(Transaction.account_id)).all()}
+    types = dict(db.execute(select(Account.id, Account.account_type)).all())
+    slack = timedelta(days=HANDOFF_DAYS)
+
+    def start(acct, seen=()) -> date:
+        first, _last = spans[acct]
+        for other, (o_first, o_last) in spans.items():
+            if other == acct or other in seen or other is None or types.get(other) != types.get(acct):
+                continue
+            if o_first < first and first - slack <= o_last <= first + slack and o_last < today - slack:
+                return min(first, start(other, (*seen, acct)))
+        return first
+
+    out: dict[str | None, float] = {}
+    for acct in spans:
+        first = start(acct) if acct is not None else spans[acct][0]
+        if first is None or (first - since).days <= 45:
+            out[acct] = 12.0   # history reaches back to (about) the start of the window: a full year
+        else:
+            out[acct] = min(12.0, max(1.0, ((today - first).days + 1) / 30.4375))
+    return out
+
+
 def spending_builder(db: Session, household: rs.Household, values: dict[str, float],
                      today: date | None = None) -> dict:
     """Retirement living spending built up from the last 12 months of actual spending.
@@ -284,36 +331,44 @@ def spending_builder(db: Session, household: rs.Household, values: dict[str, flo
     """
     today = today or date.today()
     since = today - timedelta(days=365)
-    rows = [r for r in db.execute(
-        spending_filter(select(Transaction.date, Transaction.amount, Transaction.category, Transaction.merchant))
+    raw = [r for r in db.execute(
+        spending_filter(select(Transaction.date, Transaction.amount, Transaction.category, Transaction.merchant,
+                               Transaction.account_id))
         .where(Transaction.date > since, Transaction.date <= today)
     ).all() if (r[2] or "").strip().lower() not in ESCROW_CATEGORIES]
-    # With less than a year of history, scale what there is to a year instead of calling it a year.
-    first = db.execute(select(func.min(Transaction.date)).where(Transaction.date > since, Transaction.date <= today)).scalar()
-    if first is None or (first - since).days <= 45:
-        covered = 12.0          # history reaches back to (about) the start of the window: a full year
-    else:
-        covered = min(12.0, max(1.0, ((today - first).days + 1) / 30.4375))
-    to_year = 12.0 / covered
+    # With less than a year of history on an account, scale that account's spending to a year instead of
+    # calling it a year: one card with years of history must not hide a quarter missing on the others.
+    months_by_account = history_coverage(db, since, today)
+    weight = {a: 12.0 / m for a, m in months_by_account.items()}
+    rows = [(d, a, c, m) for d, a, c, m, _acct in raw]
+    weights = [weight.get(acct, 1.0) for *_rest, acct in raw]
+    partial = {a: m for a, m in months_by_account.items() if m < 12.0 and any(r[4] == a for r in raw)}
+    covered = min(partial.values()) if partial else 12.0
+    names = dict(db.execute(select(Account.id, Account.name)).all())
     observed = sum(-float(a or 0) for _, a, _, _ in rows)
-    total = observed * to_year
+    total = sum(-float(a or 0) * w for (_, a, _, _), w in zip(rows, weights, strict=True))
+
+    def scaled(keep) -> float:
+        return sum(-float(a or 0) * w for (_, a, c, _), w in zip(rows, weights, strict=True) if keep((c or "").strip().lower()))
+
     is_project = lambda c: (c or "").strip().lower() in PROJECT_CATEGORIES  # noqa: E731
-    projects = to_year * sum(-float(a or 0) for _, a, c, _ in rows if is_project(c))
+    projects = scaled(is_project)
     # Loans other than the mortgage (student loan, HEAT loan): paid from pay while working.
     debt = db.execute(
-        select(func.coalesce(func.sum(Transaction.amount), 0))
+        select(Transaction.account_id, func.coalesce(func.sum(Transaction.amount), 0))
         .where(Transaction.category.in_(("Loan Payment", "Loan Payments")), Transaction.amount < 0,
                Transaction.date > since, Transaction.date <= today)
-    ).scalar()
-    other_debt = abs(float(debt or 0)) * to_year
+        .group_by(Transaction.account_id)
+    ).all()
+    other_debt = sum(abs(float(total_paid or 0)) * weight.get(acct, 1.0) for acct, total_paid in debt)
     by_month: dict[str, float] = {}
     for d, a, _, _ in rows:
         key = d.strftime("%Y-%m")
         by_month[key] = by_month.get(key, 0.0) + -float(a or 0)
     months = [by_month[k] for k in sorted(by_month)]
     median_month = statistics.median(months) if months else 0.0
-    uncategorised = to_year * sum(-float(a or 0) for _, a, c, _ in rows if (c or "").strip().lower() in UNCATEGORISED)
-    work = to_year * sum(-float(a or 0) for _, a, c, _ in rows if (c or "").strip().lower() in WORK_COST_CATEGORIES)
+    uncategorised = scaled(lambda c: c in UNCATEGORISED)
+    work = scaled(lambda c: c in WORK_COST_CATEGORIES)
     # One-off spikes: single purchases far above the usual (at least $2,500 and 10x the median purchase)
     # in a category that does not recur most months (rent-like bills are not one-offs).
     amounts = sorted(-float(a or 0) for _, a, _, _ in rows)
@@ -355,6 +410,8 @@ def spending_builder(db: Session, household: rs.Household, values: dict[str, flo
         "projects_observed": round(projects, 0),
         "other_debt_payments": round(other_debt, 0),
         "covered_months": round(covered, 1),
+        "scaled_accounts": [{"account_id": a, "name": names.get(a) or "Unassigned", "months": round(m, 1)}
+                            for a, m in sorted(partial.items(), key=lambda x: x[1])],
         "median_month": round(median_month, 0),
         "monthly": [{"month": k, "total": round(by_month[k], 0)} for k in sorted(by_month)],
         "uncategorised": round(uncategorised, 0),

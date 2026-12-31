@@ -244,8 +244,9 @@ ORDER BY bs.balance DESC`,
 SELECT to_char(date, 'YYYY-MM') AS month, SUM(amount) AS total
 FROM transactions
 WHERE amount < 0
-  AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment'))
+  AND (category IS NULL OR category NOT IN ('Transfer', 'Credit Card Payment', 'Loan Payment', 'Mortgage Payment', 'Released hold'))
   AND date BETWEEN :from_date AND current_date
+  AND account_id NOT IN (SELECT id FROM accounts WHERE account_type LIKE 'loan_%')  -- escrow paid from a loan account
 GROUP BY month
 ORDER BY month
 -- Runway = Total Cash / average month`,
@@ -324,7 +325,7 @@ LIMIT 25 OFFSET :offset`,
           label="Avg Monthly Spend"
           :value="avgMonthlySpend != null ? compact(avgMonthlySpend) : dash"
           :subtitle="monthlySpend.length ? `avg of ${monthlySpend.length} mo, ${CASH_RANGES.find(o => o.key === timeRange)?.label ?? ''}` : 'no spending in range'"
-          info="Average of the monthly spending totals inside the selected range. Spending is money out only; income, transfers and loan or card payments are excluded.&lt;br&gt;&lt;br&gt;&lt;strong&gt;Source:&lt;/strong&gt; transactions summed by month."
+          info="Average of the monthly spending totals inside the selected range. Spending is money out only; income, transfers, loan or card payments and escrow paid from a loan account are excluded.&lt;br&gt;&lt;br&gt;&lt;strong&gt;Source:&lt;/strong&gt; transactions summed by month."
           :sql="SQL.avgMonthlySpend"
           :sqlTables="['transactions']"
         />

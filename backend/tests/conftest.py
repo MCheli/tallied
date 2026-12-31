@@ -48,8 +48,7 @@ def setup_database():
     """Create all tables once for the test session."""
     import app.models  # noqa — register all models
 
-    with patch("app.api.spending.year_month", _sqlite_year_month), \
-         patch("app.api.trends.year_month", _sqlite_year_month):
+    with patch("app.api.spending.year_month", _sqlite_year_month):
         # In SQLite tests, create ALL tables in one schema (no tenant isolation)
         Base.metadata.create_all(bind=test_engine)
         yield
@@ -117,8 +116,7 @@ def db_session(request):
 @pytest.fixture(autouse=True)
 def patch_year_month():
     """Patch year_month to use SQLite strftime in all test API calls."""
-    with patch("app.api.spending.year_month", _sqlite_year_month), \
-         patch("app.api.trends.year_month", _sqlite_year_month):
+    with patch("app.api.spending.year_month", _sqlite_year_month):
         yield
 
 

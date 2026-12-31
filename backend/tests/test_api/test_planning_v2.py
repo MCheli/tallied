@@ -144,6 +144,85 @@ def test_short_spending_history_is_scaled_to_a_year_and_escrow_costs_are_left_ou
     assert b["trailing_total"] == round(6000 * 12 / covered, 0)
 
 
+def _monthly(db, account_id, atype, first_day_ago, last_day_ago, amount, step=30):
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    from app.models.account import Account
+    from app.models.transaction import Transaction
+    if db.get(Account, account_id) is None:
+        db.add(Account(id=account_id, name=f"{account_id} card", account_type=atype, display_group="Credit Cards",
+                       include_in_nw=True, is_active=True))
+        db.flush()
+    today = date.today()
+    total = 0
+    for i, ago in enumerate(range(first_day_ago, last_day_ago - 1, -step)):
+        db.add(Transaction(id=f"{account_id}-{i}", account_id=account_id, date=today - timedelta(days=ago),
+                           amount=Decimal(-amount), merchant="Corner Market", category="Groceries", source="test"))
+        total += amount
+    db.commit()
+    return total
+
+
+def test_scaling_is_per_account_so_a_long_history_on_one_card_does_not_hide_a_short_one(client, db_session, born_30):
+    """PLAN-SPEND-COVER-001: a card with a full year and a card whose history starts 4 months ago."""
+    _household(db_session)
+    old = _monthly(db_session, "longcard", "credit_card", 360, 5, 1000)     # 12 charges over the year
+    new = _monthly(db_session, "shortcard", "credit_card", 120, 0, 500)     # history starts 120 days ago
+    plan = _plan(client)
+    b = client.get(f"/api/v1/plans/{plan['id']}/outlook", params={"analysis": "false"}).json()["spending_builder"]
+    covered = 121 / 30.4375
+    assert b["observed_total"] == old + new
+    assert b["trailing_total"] == round(old + new * 12 / covered, 0)
+    assert b["covered_months"] == round(covered, 1)
+    assert b["scaled_accounts"] == [{"account_id": "shortcard", "name": "shortcard card", "months": round(covered, 1)}]
+
+
+def test_a_replaced_card_continues_the_old_cards_history(client, db_session, born_30):
+    """PLAN-SPEND-COVER-001: the new card's first charge follows the old card's last one: still a full year."""
+    _household(db_session)
+    old = _monthly(db_session, "oldcard", "credit_card", 360, 200, 800)
+    new = _monthly(db_session, "newcard", "credit_card", 180, 0, 800)
+    plan = _plan(client)
+    b = client.get(f"/api/v1/plans/{plan['id']}/outlook", params={"analysis": "false"}).json()["spending_builder"]
+    assert b["observed_total"] == old + new
+    assert b["trailing_total"] == old + new
+    assert b["covered_months"] == 12 and b["scaled_accounts"] == []
+
+
+def test_planning_owes_what_the_mortgage_feed_says_not_a_stale_typed_balance(client, db_session, born_30):
+    """PLAN-MORT-001: the linked mortgage account's newest balance wins over mortgages.current_balance."""
+    from datetime import date, timedelta
+    from decimal import Decimal
+
+    _household(db_session)
+    today = date.today()
+    db_session.add(Account(id="mort", name="Home loan", account_type="loan_mortgage", display_group="Home Equity",
+                           include_in_nw=True, is_active=True))
+    db_session.add(Account(id="house", name="House", account_type="real_estate", display_group="Home Equity",
+                           include_in_nw=True, is_active=True))
+    db_session.flush()
+    db_session.add_all([
+        BalanceSnapshot(account_id="house", snapshot_date=today, balance=Decimal("520000"), source="valuation"),
+        BalanceSnapshot(account_id="mort", snapshot_date=today - timedelta(days=40), balance=Decimal("-381000"), source="simplefin"),
+        BalanceSnapshot(account_id="mort", snapshot_date=today - timedelta(days=2), balance=Decimal("-379500"), source="simplefin"),
+        Mortgage(account_id="mort", rate=Decimal("0.0425"), monthly_payment=Decimal("2600"), original_amount=Decimal("400000"),
+                 current_balance=Decimal("383000"), escrow=Decimal("700")),
+    ])
+    db_session.commit()
+    plan = _plan(client)
+    sp = client.get(f"/api/v1/plans/{plan['id']}/outlook", params={"analysis": "false"}).json()["starting_point"]
+    assert sp["mortgage_balance"] == 379500
+    assert sp["mortgage_balance_source"] == "synced"
+    assert sp["mortgage_balance_as_of"] == (today - timedelta(days=2)).isoformat()
+    assert sp["home_value"] == 520000   # equity (520,000 - 379,500) plus what is owed: the house itself
+
+    db_session.query(BalanceSnapshot).filter_by(account_id="mort").delete()
+    db_session.commit()
+    sp = client.get(f"/api/v1/plans/{plan['id']}/outlook", params={"analysis": "false"}).json()["starting_point"]
+    assert (sp["mortgage_balance"], sp["mortgage_balance_source"]) == (383000, "entered")
+
+
 def test_what_if_changes_the_answer_and_writes_nothing(client, db_session, born_30):
     _household(db_session)
     plan = _plan(client, retirement_age=55)

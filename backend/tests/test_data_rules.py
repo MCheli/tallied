@@ -241,6 +241,51 @@ def test_refunds_net_spending_but_income_does_not(client, db_session):
     assert client.get("/api/v1/spending/monthly-trend").json()[0]["total"] == -100.0
 
 
+def test_rows_on_a_loan_account_are_not_spending(client, db_session):
+    """SPEND-LOAN-001: escrow paid out of the mortgage account is covered by the mortgage payment already."""
+    from app.services.weekly_recap import weekly_recap
+
+    _account(db_session, "chk")
+    _account(db_session, "mort", group="Home Equity", atype="loan_mortgage")
+    _account(db_session, "heat", group="Other Loans", atype="loan_other")
+    today = date.today()
+    db_session.add_all([
+        Transaction(id="e1", account_id="chk", date=today, amount=Decimal("-60"), merchant="Corner Market", category="Groceries", source="test"),
+        Transaction(id="e2", account_id="chk", date=today, amount=Decimal("-2100"), merchant="Home Lender", category="Mortgage Payment", source="test"),
+        Transaction(id="e3", account_id="mort", date=today, amount=Decimal("-1800"), merchant="City Tax", category="Property Tax", source="test"),
+        Transaction(id="e4", account_id="mort", date=today, amount=Decimal("-55"), merchant="Mortgage Insurance", category="Mortgage Insurance", source="test"),
+        Transaction(id="e5", account_id="heat", date=today, amount=Decimal("-15"), merchant="Late fee", category=None, source="test"),
+    ])
+    db_session.commit()
+    cats = {c["category"]: c["total"] for c in client.get("/api/v1/spending/by-category").json()}
+    assert cats == {"Groceries": -60.0}
+    assert client.get("/api/v1/spending/monthly-trend").json()[0]["total"] == -60.0
+    assert weekly_recap(db_session, today, week_start=today)["spending"] == 60.0
+
+
+def test_cash_flow_uses_each_accounts_last_balance_in_the_month(client, db_session):
+    """CASH-FLOW-001: a month of daily snapshots counts once, and an account with no row that month carries."""
+    _account(db_session, "chk")
+    _account(db_session, "sav")
+    _account(db_session, "visa", group="Credit Cards", atype="credit_card")
+    for day in range(1, 32):  # 31 daily rows in October, rising to 1,300
+        db_session.add(BalanceSnapshot(account_id="chk", snapshot_date=date(2026, 10, day), balance=Decimal(1000 + 10 * day), source="simplefin"))
+    db_session.add_all([
+        BalanceSnapshot(account_id="chk", snapshot_date=date(2026, 11, 15), balance=Decimal("1800"), source="simplefin"),
+        BalanceSnapshot(account_id="chk", snapshot_date=date(2026, 11, 30), balance=Decimal("1500"), source="simplefin"),
+        BalanceSnapshot(account_id="sav", snapshot_date=date(2026, 10, 3), balance=Decimal("5000"), source="simplefin"),
+        BalanceSnapshot(account_id="visa", snapshot_date=date(2026, 10, 31), balance=Decimal("-400"), source="simplefin"),
+        BalanceSnapshot(account_id="visa", snapshot_date=date(2026, 11, 30), balance=Decimal("-250"), source="simplefin"),
+        BalanceSnapshot(account_id="visa", snapshot_date=date(2026, 11, 30), balance=Decimal("-275"), source="walletfeed"),
+    ])
+    db_session.commit()
+    months = {m["month"]: m["changes"] for m in client.get("/api/v1/trends/cash-flow").json()["months"]}
+    assert months["2026-10"] == {"cash": 6310.0, "credit_card": -400.0}   # 1,310 + 5,000 savings; first month vs nothing
+    assert months["2026-11"] == {"cash": 190.0, "credit_card": 125.0}     # savings carried at 5,000; WalletFeed wins the day
+    later = client.get("/api/v1/trends/cash-flow", params={"from_date": "2026-11-01"}).json()["months"]
+    assert later == [{"month": "2026-11", "changes": {"cash": 190.0, "credit_card": 125.0}}]
+
+
 def test_cash_notable_transactions_are_cash_accounts_only(client, db_session):
     """CASH-NOTABLE-001: a card purchase does not move cash, and savings to checking is not a withdrawal."""
     _account(db_session, "chk")

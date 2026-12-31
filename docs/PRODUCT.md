@@ -140,7 +140,7 @@ Today the same quantity lives in several tables and pages disagree. The rule goi
 
 ## Decisions taken while drafting (confirm or change)
 
-- **D1 Spending excludes transfers and loan payments.** Today the mortgage payment is 58 to 65 percent of "spending" on every chart. The category `Transfer` and any category in a small exclusion list stop counting as spending everywhere.
+- **D1 Spending excludes transfers and loan payments.** Today the mortgage payment is 58 to 65 percent of "spending" on every chart. The category `Transfer` and any category in a small exclusion list stop counting as spending everywhere. Rows on a loan account itself (a mortgage's escrow disbursements for property tax and insurance) are not spending either: the loan payment already paid for them (2026-12-30).
 - **D2 Property and 401(k) write balance snapshots.** The Property and 401(k) pages' figures become the figures net worth and Planning use, by writing a snapshot for their account whenever they change. Until then the Dashboard shows two different home-equity numbers.
 - **D3 Seed dates are relative to today.** The seed's transactions and snapshots end in February 2026, so every "last 3 months" default is empty. The seed shifts its calendar so the latest month is the current one.
 - **D4 Email receipts stay auto-insert** (per the October triage), but attribution comes from a registered sender address matched against the SMTP envelope, not a forgeable `From:` line in the body.

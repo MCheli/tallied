@@ -4,6 +4,7 @@
  * of actual spending, with its uncertainty, what stops or continues at retirement, health cover, and
  * population reference points. "Use" sets the retirement-spending lever (a what-if until saved).
  */
+import { computed } from 'vue'
 import InfoTooltip from '../common/InfoTooltip.vue'
 import { useFormatters } from '../../composables/useFormatters'
 import type { SpendingBuilder } from '../../types'
@@ -12,7 +13,22 @@ const props = defineProps<{ builder: SpendingBuilder; current: number }>()
 const emit = defineEmits<{ (e: 'use', value: number): void }>()
 const { money, percent, date } = useFormatters()
 
-const info = `<strong>Built from your transactions.</strong> The last 12 months of spending as every page counts it (no transfers, card or loan payments). One-off spikes are single purchases of at least $2,500 and 10× your median purchase in a category you do not buy from most months; they come out of the suggestion. Work costs (fuel, parking, tolls, transit) are cut by the share set in the assumptions. Health cover, the mortgage and property tax/insurance are not in living spending: the plan adds them year by year.`
+// Each account with less than a year of history is scaled to a year on its own (a card with a long
+// history must not hide months missing on another one).
+const scaled = computed(() => props.builder.scaled_accounts ?? [])
+const scaledLabel = computed(() => {
+  const covered = props.builder.covered_months ?? 12
+  if (covered >= 12) return 'Last 12 months'
+  if (!scaled.value.length) return `Last ${covered} months (${money(props.builder.observed_total ?? 0)}), as a year`
+  return `Last 12 months (${money(props.builder.observed_total ?? 0)} seen), shorter histories as a year`
+})
+const scaledNote = computed(() => {
+  if (!scaled.value.length) return `Only ${props.builder.covered_months} months of history, scaled to a year; seasonal costs may be missed.`
+  const list = scaled.value.map(a => `${a.name} (${a.months} months)`).join(', ')
+  return `Scaled to a year because their history is shorter: ${list}; seasonal costs there may be missed.`
+})
+
+const info = `<strong>Built from your transactions.</strong> The last 12 months of spending as every page counts it (no transfers, card or loan payments). An account with less than a year of history is scaled to a year on its own; a card that replaced another one continues its history. One-off spikes are single purchases of at least $2,500 and 10× your median purchase in a category you do not buy from most months; they come out of the suggestion. Work costs (fuel, parking, tolls, transit) are cut by the share set in the assumptions. Health cover, the mortgage and property tax/insurance are not in living spending: the plan adds them year by year.`
 </script>
 
 <template>
@@ -28,7 +44,7 @@ const info = `<strong>Built from your transactions.</strong> The last 12 months 
       <div class="min-w-0">
         <h4 class="text-xs font-semibold uppercase tracking-wide text-gray-400 mb-2">Living spending</h4>
         <dl class="space-y-1.5">
-          <div class="flex justify-between gap-2"><dt class="text-gray-600 dark:text-gray-300">{{ (builder.covered_months ?? 12) < 12 ? `Last ${builder.covered_months} months (${money(builder.observed_total ?? 0)}), as a year` : 'Last 12 months' }}</dt><dd class="tabular-nums font-medium text-gray-900 dark:text-white">{{ money(builder.trailing_total) }}</dd></div>
+          <div class="flex justify-between gap-2"><dt class="text-gray-600 dark:text-gray-300">{{ scaledLabel }}</dt><dd class="tabular-nums font-medium text-gray-900 dark:text-white">{{ money(builder.trailing_total) }}</dd></div>
           <div v-if="builder.projects_observed" class="flex justify-between gap-2"><dt class="text-gray-600 dark:text-gray-300">Projects &amp; hobbies (budgeted separately)</dt><dd class="tabular-nums text-gray-900 dark:text-white">−{{ money(builder.projects_observed) }}</dd></div>
           <div class="flex justify-between gap-2"><dt class="text-gray-600 dark:text-gray-300">One-off spikes</dt><dd class="tabular-nums text-gray-900 dark:text-white">−{{ money(builder.spikes_outside_projects ?? builder.spike_total) }}</dd></div>
           <div class="flex justify-between gap-2"><dt class="text-gray-600 dark:text-gray-300">Work costs that stop ({{ percent(builder.work_reduction, 0) }} of {{ money(builder.work_costs) }})</dt><dd class="tabular-nums text-gray-900 dark:text-white">−{{ money(builder.work_costs * builder.work_reduction) }}</dd></div>
@@ -36,7 +52,7 @@ const info = `<strong>Built from your transactions.</strong> The last 12 months 
         </dl>
         <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">
           Range {{ money(builder.range.low) }}–{{ money(builder.range.high) }}: {{ money(builder.uncategorised) }} is uncategorised and median month is {{ money(builder.median_month) }}.
-          <span v-if="(builder.covered_months ?? 12) < 12">Only {{ builder.covered_months }} months of history, scaled to a year; seasonal costs may be missed. Property tax and insurance paid from escrow are left out because the plan adds escrow as housing.</span>
+          <span v-if="(builder.covered_months ?? 12) < 12">{{ scaledNote }} Property tax and insurance paid from escrow are left out because the plan adds escrow as housing.</span>
         </p>
         <ul v-if="builder.spikes.length" class="mt-2 space-y-0.5 text-xs text-gray-500 dark:text-gray-400">
           <li v-for="s in builder.spikes.slice(0, 4)" :key="s.date + s.amount">{{ date(s.date) }} · {{ s.merchant || s.category || 'Purchase' }} · {{ money(s.amount) }}</li>
