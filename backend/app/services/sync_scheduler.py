@@ -21,7 +21,7 @@ from app.database import engine
 from app.models.account import Account
 from app.models.balance import BalanceSnapshot
 from app.models.sync_job import SyncJob
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, bank_day_column, set_bank_day
 from app.services import bank_link_health, card_credit, released_holds, wallet_feed
 from app.services.categorize import apply_rules
 from app.services.providers import ALL_PROVIDERS, get_provider
@@ -147,7 +147,7 @@ async def sync_tenant(schema: str, provider_name: str) -> dict:
                         if existing_txn:
                             existing_txn.amount = t.amount
                             existing_txn.merchant = t.merchant
-                            existing_txn.date = t.date
+                            set_bank_day(existing_txn, t.date)   # a row the owner moved keeps its day
                             existing_txn.pending = t.pending
                             released_holds.restore(existing_txn)
                             txn_updated += 1
@@ -216,7 +216,7 @@ def _rekey_reconnected_duplicate(db, account_id: str, t, new_id: str, fetched_id
     transaction: give it the new id (keeping its category) instead of adding a duplicate."""
     prefix = new_id.split("-", 1)[0] + "-"
     old = db.query(Transaction).filter(
-        Transaction.account_id == account_id, Transaction.date == t.date, Transaction.amount == t.amount,
+        Transaction.account_id == account_id, bank_day_column() == t.date, Transaction.amount == t.amount,
         Transaction.merchant == t.merchant, Transaction.id.like(prefix + "%"), Transaction.id.notin_(fetched_ids),
     ).first()
     if old is None:

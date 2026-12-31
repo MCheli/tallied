@@ -128,8 +128,17 @@ def add_rule(db: Session, *, pattern: str, match: str, category: str, category_g
     return rule, apply_rules(db, rederive=True)
 
 
+# Rows a bank or card feed keeps sending: moving one to another day keeps the feed's date in bank_date.
+FED_SOURCES = ("simplefin", "walletfeed")
+
+
 def update_transaction(db: Session, txn: Transaction, changes: dict) -> Transaction:
-    """Apply edits from the owner. A category chosen by hand is marked manual so rules leave it alone."""
+    """Apply edits from the owner. A category chosen by hand is marked manual so rules leave it alone.
+    Moving a synced row to another day keeps the bank's date in bank_date (the first time); moving it back to
+    the bank's date clears it. Rows without a bank just change date."""
+    if "date" in changes and changes["date"] is not None and txn.source in FED_SOURCES:
+        bank = txn.bank_date or txn.date
+        changes = {**changes, "bank_date": None if changes["date"] == bank else bank}
     category_changed = "category" in changes or "category_group" in changes
     if changes.get("category"):
         changes = {**changes, "category_group": canonical_group(db, changes["category"], changes.get("category_group"))}

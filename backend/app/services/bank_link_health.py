@@ -57,7 +57,7 @@ from app.models.account import Account
 from app.models.balance import BalanceSnapshot
 from app.models.simplefin_link import SimpleFinAccountConfig
 from app.models.sync_job import SyncJob
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, bank_day, bank_day_column
 
 PROVIDER = "simplefin"
 PROVIDER_LABEL = "SimpleFIN"
@@ -160,7 +160,7 @@ def _last_transaction(db: Session, configs: list[SimpleFinAccountConfig]) -> dat
     ids = [c.local_account_id for c in configs if c.sync_transactions and c.local_account_id]
     if not ids:
         return None
-    return db.query(func.max(Transaction.date)).filter(Transaction.account_id.in_(ids)).scalar()
+    return db.query(func.max(bank_day_column())).filter(Transaction.account_id.in_(ids)).scalar()
 
 
 def _warned_since(jobs: list[SyncJob], key: str) -> date | None:
@@ -330,20 +330,20 @@ def _unseen_payment_since(db: Session, account_id: str, card_name: str, connecte
     start = max(connected, today - timedelta(days=PAYMENT_LOOKBACK_DAYS))
     payments = [p for p in db.query(Transaction).filter(
         Transaction.account_id != account_id, Transaction.category.in_(CARD_PAYMENT_CATEGORIES),
-        Transaction.amount < 0, Transaction.date >= start,
-        Transaction.date < today - timedelta(days=PAYMENT_CREDIT_DAYS)).order_by(Transaction.date, Transaction.id).all()
+        Transaction.amount < 0, bank_day_column() >= start,
+        bank_day_column() < today - timedelta(days=PAYMENT_CREDIT_DAYS)).order_by(bank_day_column(), Transaction.id).all()
         if names_card(p.merchant, card_name)]
     if not payments:
         return None
     credits = db.query(Transaction).filter(
         Transaction.account_id == account_id, Transaction.amount > 0,
-        Transaction.date >= start - timedelta(days=PAYMENT_EARLY_DAYS)).order_by(Transaction.date, Transaction.id).all()
+        bank_day_column() >= start - timedelta(days=PAYMENT_EARLY_DAYS)).order_by(bank_day_column(), Transaction.id).all()
     used: set[str] = set()
     for p in payments:
         match = next((c for c in credits if c.id not in used and c.amount == -p.amount
-                      and -PAYMENT_EARLY_DAYS <= (c.date - p.date).days <= PAYMENT_CREDIT_DAYS), None)
+                      and -PAYMENT_EARLY_DAYS <= (bank_day(c) - bank_day(p)).days <= PAYMENT_CREDIT_DAYS), None)
         if match is None:
-            return p.date
+            return bank_day(p)
         used.add(match.id)
     return None
 

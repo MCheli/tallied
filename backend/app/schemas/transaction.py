@@ -41,6 +41,8 @@ class TransactionResponse(BaseModel):
     notes: str | None = None
     source: str | None = None
     category_source: str | None = None
+    # The bank's own date when the owner moved the row to another day (date is the day it counts on)
+    bank_date: _date | None = None
     created_at: datetime | None = None
 
 

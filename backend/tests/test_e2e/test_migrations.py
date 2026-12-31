@@ -199,3 +199,42 @@ def test_0013_adds_the_credit_mark_to_every_tenant_and_downgrades(scratch_databa
         command.upgrade(cfg, "head")
     finally:
         engine.dispose()
+
+
+def test_0014_adds_the_bank_date_to_every_tenant_and_downgrades(scratch_database, monkeypatch):
+    """0014bankdate adds transactions.bank_date (empty) in each tenant schema."""
+    from app.config import settings
+    from app.database import Base
+    from app.services.tenant_service import tenant_tables
+
+    monkeypatch.setattr(settings, "database_url", scratch_database)
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    command.upgrade(cfg, "0013creditmark")
+    engine = create_engine(scratch_database)
+
+    def has(conn, schema):
+        return conn.execute(text("SELECT count(*) FROM information_schema.columns WHERE table_schema = :s "
+                                 "AND table_name = 'transactions' AND column_name = 'bank_date'"), {"s": schema}).scalar() == 1
+
+    try:
+        with engine.begin() as conn:
+            for schema in ("tenant_migtest01", "tenant_migtest02"):
+                conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+                conn.execute(text(f'SET search_path TO "{schema}"'))
+                Base.metadata.create_all(bind=conn, tables=tenant_tables())
+                conn.execute(text("ALTER TABLE transactions DROP COLUMN bank_date"))   # the pre-0014 shape
+                conn.execute(text("INSERT INTO transactions (id, date, amount, merchant, is_recurring) "
+                                  "VALUES ('simplefin-T1', '2026-11-02', 40.00, 'Check Deposit', false)"))
+            conn.execute(text("SET search_path TO public"))
+        command.upgrade(cfg, "head")
+        with engine.connect() as conn:
+            for schema in ("tenant_migtest01", "tenant_migtest02"):
+                assert has(conn, schema)
+                assert conn.execute(text(f'SELECT bank_date FROM "{schema}".transactions')).scalar() is None
+        command.downgrade(cfg, "0013creditmark")
+        with engine.connect() as conn:
+            assert not has(conn, "tenant_migtest01")
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()

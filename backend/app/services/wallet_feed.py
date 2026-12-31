@@ -53,7 +53,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.models.account import Account
 from app.models.simplefin_link import SimpleFinAccountConfig
-from app.models.transaction import Transaction
+from app.models.transaction import Transaction, bank_day, bank_day_column, set_bank_day
 from app.models.wallet_feed import (
     WalletAccount,
     WalletClaim,
@@ -612,10 +612,10 @@ def _project(b: _Batch, wa: WalletAccount, wt: WalletTransaction, old_cents: int
     db = b.db
     row = db.get(Transaction, TXN_PREFIX + wt.id)
     if row is None:
-        row = Transaction(id=TXN_PREFIX + wt.id, is_recurring=False)
+        row = Transaction(id=TXN_PREFIX + wt.id, is_recurring=False, date=wt.date)
         db.add(row)
-    row.account_id, row.date, row.amount, row.merchant, row.source = (
-        wa.local_account_id, wt.date, wt.amount, wt.merchant, SOURCE)
+    set_bank_day(row, wt.date)   # a row the owner moved to another day keeps it
+    row.account_id, row.amount, row.merchant, row.source = (wa.local_account_id, wt.amount, wt.merchant, SOURCE)
     db.flush()
     b.dirty.add((wa.local_account_id, wt.amount_cents))
     if old_cents is not None and old_cents != wt.amount_cents:
@@ -776,7 +776,7 @@ def _reconcile(b: _Batch, account_id: str, cents: int) -> None:
     unclaimed = list(db.execute(select(Transaction).where(
         Transaction.account_id == account_id, Transaction.amount > amount - Decimal("0.005"),
         Transaction.amount < amount + Decimal("0.005"), ~Transaction.id.like(TXN_PREFIX + "%"))).scalars())
-    cands = [_Cand(r.id, r.date, r.merchant) for r in unclaimed]
+    cands = [_Cand(r.id, bank_day(r), r.merchant) for r in unclaimed]
     cands += [_Cand(c.original_id, c.date, c.merchant) for c in claims]
     desired = assign(ws, cands)
 
@@ -819,7 +819,8 @@ def _take_over(b: _Batch, w: WalletTransaction, orig_id: str) -> None:
                        category=srow.category, category_group=srow.category_group,
                        category_source=srow.category_source, claimed_at=b.now))
     srow.id = TXN_PREFIX + w.id
-    srow.date, srow.amount, srow.merchant, srow.source = w.date, w.amount, w.merchant, SOURCE
+    set_bank_day(srow, w.date)
+    srow.amount, srow.merchant, srow.source = w.amount, w.merchant, SOURCE
     if not _keeps_category(srow):
         if fresh_cat and (fresh_cat[2] or "") in PROTECTED_SOURCES:
             srow.category, srow.category_group, srow.category_source = fresh_cat
@@ -1116,7 +1117,7 @@ def leftovers(db: Session, wa: WalletAccount) -> dict | None:
         return {"count": 0, "amount": 0.0, "from": None, "to": None}
     rows = db.execute(select(Transaction.amount).where(
         Transaction.account_id == wa.local_account_id, Transaction.id.like("simplefin-%"),
-        Transaction.date >= lo, Transaction.date <= hi)).scalars().all()
+        bank_day_column() >= lo, bank_day_column() <= hi)).scalars().all()
     return {"count": len(rows), "amount": round(float(sum((r or 0) for r in rows)), 2),
             "from": lo.isoformat(), "to": hi.isoformat()}
 
