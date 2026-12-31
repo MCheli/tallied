@@ -207,6 +207,11 @@ class SimpleFinProvider:
                     raise ProviderError("SimpleFIN access URL was revoked. Re-claim a fresh setup token in Settings.", status_code=401)
                 if r.status >= 400:
                     raise ProviderError(f"SimpleFIN returned HTTP {r.status}", status_code=502)
+                if r.status != 200:
+                    # 307 with {"x-api-message": ["Response not ready yet."], "accounts": []} while the bridge is
+                    # still gathering the data: not an empty household. Fail the job; the next sync tries again.
+                    raise ProviderError(f"SimpleFIN has not finished preparing the data (HTTP {r.status}); "
+                                        "the next sync tries again", status_code=503)
                 raw = await r.json()
         snapshot = normalize(raw)
         snapshot.window_start = datetime.fromtimestamp(start, tz=timezone.utc).date()

@@ -172,3 +172,53 @@ def test_a_category_given_by_hand_to_a_marked_row_stays(card):
     _sync(db, [anchor])
     row = db.get(Transaction, "fake-H1")
     assert (row.category, row.category_source) == ("Hobbies", "manual")
+
+
+class _FakeResponse:
+    def __init__(self, status, payload):
+        self.status, self._payload = status, payload
+
+    async def json(self):
+        return self._payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+class _FakeSession:
+    def __init__(self, response):
+        self.response = response
+
+    def get(self, *_a, **_kw):
+        return self.response
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+
+@pytest.mark.parametrize("status,payload,error", [
+    (307, {"x-api-message": ["Response not ready yet."], "accounts": [], "errors": []}, "not finished preparing"),
+    (200, {"accounts": [], "errors": []}, None),
+])
+def test_a_simplefin_answer_that_is_not_ready_fails_the_fetch_instead_of_syncing_nothing(status, payload, error):
+    """SYNC-HOLD-001: SimpleFIN answers 307 'Response not ready yet' with no accounts while it gathers data."""
+    from app.services.providers import simplefin
+    from app.services.providers.base import ProviderError
+
+    async def fake_session(url, what, timeout):
+        return _FakeSession(_FakeResponse(status, payload))
+
+    provider = simplefin.SimpleFinProvider()
+    with patch.object(simplefin, "_pinned_session", fake_session):
+        if error:
+            with pytest.raises(ProviderError, match=error):
+                asyncio.run(provider.fetch("https://user:pass@bridge.example.com/simplefin"))
+        else:
+            snap = asyncio.run(provider.fetch("https://user:pass@bridge.example.com/simplefin"))
+            assert snap.accounts == [] and snap.window_start is not None
