@@ -460,6 +460,33 @@ def plan_values(plan: PlanVersion, overrides: dict[str, float] | None = None) ->
     return values
 
 
+def resolve_acquisitions(events: list[rs.LifeEvent], price: float | None, today: date,
+                         current_age: int) -> list[rs.LifeEvent]:
+    """Turn an acquisition's owner-facing settings into what the engine uses, at each load:
+    a fixed deal price becomes "_deal_mult" (deal price over today's price, so it holds whatever the price
+    does); a close year and month become "_after_close_share", the part of that plan year (period t starts
+    today + t years) left after close, mid-month."""
+    out = []
+    for e in events:
+        if e.kind != "acquisition" or not e.params:
+            out.append(e)
+            continue
+        ap = rs.acquisition_params(e)
+        params = {k: v for k, v in e.params.items() if not str(k).startswith("_")}
+        if ap["deal_price"] and price:
+            params["_deal_mult"] = float(ap["deal_price"]) / float(price)
+        if ap["close_year"] and ap["close_month"]:
+            t = e.start_age - current_age
+            try:
+                start = today.replace(year=today.year + t)
+            except ValueError:   # 29 February
+                start = today.replace(year=today.year + t, day=28)
+            close = date(int(ap["close_year"]), int(ap["close_month"]), 15)
+            params["_after_close_share"] = min(1.0, max(0.0, 1.0 - (close - start).days / 365.25))
+        out.append(replace(e, params=params))
+    return out
+
+
 def events_for(plan: PlanVersion, enabled_overrides: dict[int, bool] | None = None) -> list[rs.LifeEvent]:
     out = []
     for e in plan.events:
@@ -541,6 +568,8 @@ def household_and_inputs(db: Session, plan: PlanVersion, overrides: dict[str, fl
     rule = spending_rule or plan.spending_rule or "fixed"
     shape = spending_profile or plan.spending_profile or "flat"
     inputs = to_inputs(values, rule, events_for(plan, event_enabled), shape)
+    inputs = replace(inputs, events=resolve_acquisitions(inputs.events, start.get("company_price"), today or date.today(),
+                                                         household.current_age))
     _plan_horizon_ok(inputs, household)
     return profile, values, household, start, inputs
 
@@ -1016,6 +1045,7 @@ def catalogue() -> dict:
         ],
         "event_templates": EVENT_TEMPLATES,
         "layoff_defaults": rs.LAYOFF_DEFAULTS,
+        "acquisition_defaults": rs.ACQUISITION_DEFAULTS,
         "assumptions": ASSUMPTIONS,
     }
 
@@ -1024,7 +1054,8 @@ def catalogue() -> dict:
 EVENT_TEMPLATES: list[dict] = [
     {"kind": "acquisition", "label": "Employer acquired", "start": "c", "start_offset": 1, "amount": 0, "pct": 0.2,
      "amount_label": "New equity a year after close (today's $)", "pct_label": "Deal price vs today's",
-     "help": "At close vested shares are bought for cash at the deal price; unvested grants turn into cash at the deal price and still pay on their vest dates. After close, equity is replaced by the amount you enter (0 for none)."},
+     "params": {"deal_price": 0, "cost_basis": 0, "gains_tax_rate": 0, "close_year": 0, "close_month": 0},
+     "help": "At close vested shares are bought for cash at the deal price; unvested grants turn into cash at the deal price and still pay on their vest dates. A fixed deal price per share replaces the 'vs today's' fraction. The gain over the cost basis (the shares' value at vest) is taxed at the rate given; with a close year and month the cash is invested from close, so it earns only the rest of that year. After close, equity is replaced by the amount you enter (0 for none)."},
     {"kind": "layoff", "label": "Layoff, back to work", "start": "c", "start_offset": 1, "amount": 0, "pct": 0,
      "params": {"severance_weeks": 8, "gap_months": 6, "next_pay_pct": 1.0, "next_equity": 1},
      "help": "Severance, unemployment benefit (up to 26 weeks), all unvested grants accelerate and pay now; no pay during the gap, COBRA or marketplace cover; then a new job at a share of today's pay."},

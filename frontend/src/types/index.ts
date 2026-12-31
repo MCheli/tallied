@@ -385,6 +385,7 @@ export interface PlanCatalogue {
   spending_profiles: { key: SpendingProfile; label: string; description: string }[]
   event_templates: EventTemplate[]
   layoff_defaults: Record<string, number>
+  acquisition_defaults?: Record<string, number>
   assumptions: AssumptionSpec[]
 }
 

@@ -292,6 +292,18 @@ const LAYOFF_FIELDS: { key: string; label: string; step: number; help: string }[
   { key: 'never_reemployed', label: 'Never re-employed (1 yes, 0 no)', step: 1, help: 'Retire at the layoff instead.' },
   { key: 'part_time_income', label: 'Part-time income a year until retirement age', step: 1000, help: 'Today\'s dollars, before tax.' },
 ]
+const ACQUISITION_FIELDS: { key: string; label: string; step: number; help: string }[] = [
+  { key: 'deal_price', label: 'Deal price a share (0: use the fraction)', step: 0.01, help: 'Cash per share at close, whatever the stock does before it.' },
+  { key: 'cost_basis', label: 'Cost basis of the shares held', step: 100, help: 'Their value when they vested; the gain over it is taxed at close.' },
+  { key: 'gains_tax_rate', label: 'Tax on the gain (fraction)', step: 0.01, help: 'Federal, state and investment income tax together; 0 leaves the gain untaxed.' },
+  { key: 'close_year', label: 'Close year (0: start of that year)', step: 1, help: 'With the month, the cash is invested from close and earns only the rest of that plan year.' },
+  { key: 'close_month', label: 'Close month (1-12)', step: 1, help: '' },
+]
+const PARAM_KINDS = ['layoff', 'acquisition']
+function withDefaults(ev: PlanEvent): PlanEvent {
+  const defaults = ev.kind === 'layoff' ? catalogue.value?.layoff_defaults : ev.kind === 'acquisition' ? catalogue.value?.acquisition_defaults : undefined
+  return { ...ev, params: defaults ? { ...defaults, ...(ev.params ?? {}) } : ev.params }
+}
 async function afterEventChange(message: string) {
   notice.value = message
   if (dirty.value) await runWhatIf()
@@ -308,7 +320,7 @@ async function addFromTemplate() {
       params: t.params ?? null,
     })
     templateIndex.value = ''
-    editing.value = { ...ev, params: { ...(catalogue.value?.layoff_defaults ?? {}), ...(ev.params ?? {}) } }
+    editing.value = withDefaults(ev)
     await afterEventChange(`Added “${ev.label}”. Adjust it below.`)
   } catch (e) {
     actionError.value = apiErrorMessage(e, 'Could not add the event')
@@ -325,7 +337,7 @@ async function toggleEvent(ev: PlanEvent) {
 }
 function startEdit(ev: PlanEvent) {
   editing.value = editing.value?.id === ev.id ? null
-    : { ...ev, params: ev.kind === 'layoff' ? { ...(catalogue.value?.layoff_defaults ?? {}), ...(ev.params ?? {}) } : ev.params }
+    : withDefaults(ev)
 }
 async function saveEvent() {
   if (!editing.value) return
@@ -334,7 +346,7 @@ async function saveEvent() {
   try {
     await api.planning.updateEvent(ev.id, {
       label: ev.label, start_age: ev.start_age, end_age: ev.end_age, amount: ev.amount, pct: ev.pct,
-      ...(ev.kind === 'layoff' ? { params: ev.params ?? {} } : {}),
+      ...(PARAM_KINDS.includes(ev.kind) ? { params: ev.params ?? {} } : {}),
     })
     editing.value = null
     await afterEventChange(`Saved “${ev.label}”.`)
@@ -741,7 +753,7 @@ Scheduled vests = unvested vest events × today's price. Roth basis = Roth contr
           <div class="flex flex-wrap items-start justify-between gap-3 mb-3">
             <div class="min-w-0">
               <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Life events and career shocks
-                <InfoTooltip text="Things that change the money at a given age: an acquisition, a layoff (with severance, unemployment benefit, accelerated vesting, a gap, then a new job or none), part-time years, college, a big purchase, a move, downsizing, a stock crash, long-term care. Amounts are in today's dollars. Events are saved to the plan as you add, change or switch them; the change in chance of success is each event on its own." />
+                <InfoTooltip text="Things that change the money at a given age: an acquisition (at a deal price or a fraction above today's price, with the tax on the gain and the month it closes), a layoff (with severance, unemployment benefit, accelerated vesting, a gap, then a new job or none), part-time years, college, a big purchase, a move, downsizing, a stock crash, long-term care. Amounts are in today's dollars. Events are saved to the plan as you add, change or switch them; the change in chance of success is each event on its own." />
               </h3>
               <p class="text-xs text-gray-500 dark:text-gray-400">Saved to the plan as you change them.</p>
             </div>
@@ -778,6 +790,11 @@ Scheduled vests = unvested vest events × today's price. Roth basis = Roth contr
                 <label v-if="templateFor(ev.kind)?.pct_label">{{ templateFor(ev.kind)?.pct_label }} (fraction)<input v-model.number="editing.pct" type="number" step="0.05" min="-1" max="10" class="mt-0.5 w-full rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-1.5 py-1 text-gray-900 dark:text-white" /></label>
                 <template v-if="ev.kind === 'layoff' && editing.params">
                   <label v-for="f in LAYOFF_FIELDS" :key="f.key" :title="f.help">{{ f.label }}
+                    <input v-model.number="editing.params[f.key]" type="number" inputmode="decimal" :step="f.step" min="0" class="mt-0.5 w-full rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-1.5 py-1 text-gray-900 dark:text-white" />
+                  </label>
+                </template>
+                <template v-if="ev.kind === 'acquisition' && editing.params">
+                  <label v-for="f in ACQUISITION_FIELDS" :key="f.key" :title="f.help">{{ f.label }}
                     <input v-model.number="editing.params[f.key]" type="number" inputmode="decimal" :step="f.step" min="0" class="mt-0.5 w-full rounded border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-1.5 py-1 text-gray-900 dark:text-white" />
                   </label>
                 </template>
