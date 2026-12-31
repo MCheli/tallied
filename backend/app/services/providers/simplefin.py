@@ -208,7 +208,9 @@ class SimpleFinProvider:
                 if r.status >= 400:
                     raise ProviderError(f"SimpleFIN returned HTTP {r.status}", status_code=502)
                 raw = await r.json()
-        return normalize(raw)
+        snapshot = normalize(raw)
+        snapshot.window_start = datetime.fromtimestamp(start, tz=timezone.utc).date()
+        return snapshot
 
     # ── stored connection ─────────────────────────────────────────────────
 

@@ -11,7 +11,11 @@ from sqlalchemy import and_, func, or_
 
 from app.models.transaction import Transaction
 
+# A pending charge the bank stopped sending: it never posted under that id (services/released_holds.py).
+RELEASED_HOLD_CATEGORY = "Released hold"
+
 EXCLUDED_CATEGORIES = frozenset({
+    RELEASED_HOLD_CATEGORY,
     "Transfer",
     "Transfers",
     "Credit Card Payment",

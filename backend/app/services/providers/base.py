@@ -65,6 +65,8 @@ class ProviderAccount:
 class ProviderSnapshot:
     accounts: list[ProviderAccount]
     warnings: list[str] = field(default_factory=list)
+    # First day the fetch asked for. Pending rows the provider stops sending are only judged inside it.
+    window_start: date | None = None
 
 
 @dataclass

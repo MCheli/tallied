@@ -22,7 +22,7 @@ from app.models.account import Account
 from app.models.balance import BalanceSnapshot
 from app.models.sync_job import SyncJob
 from app.models.transaction import Transaction
-from app.services import bank_link_health, wallet_feed
+from app.services import bank_link_health, released_holds, wallet_feed
 from app.services.categorize import apply_rules
 from app.services.providers import ALL_PROVIDERS, get_provider
 from app.services.providers.base import ProviderError, type_and_group_for
@@ -92,6 +92,7 @@ async def sync_tenant(schema: str, provider_name: str) -> dict:
             # Accounts WalletFeed has taken over (services/wallet_feed.py) get nothing from this provider,
             # also when they come back under a new id or are configured again after a reconnect.
             taken_over = wallet_feed.blocked_simplefin_configs(db, connection.configs.values())
+            fetched: list[released_holds.FetchedAccount] = []
             for acct in snapshot.accounts:
                 cfg = connection.configs.get(acct.id)
                 if cfg is None:
@@ -129,6 +130,11 @@ async def sync_tenant(schema: str, provider_name: str) -> dict:
                         ))
                     balances_synced += 1
 
+                if cfg.sync_transactions:
+                    fetched.append(released_holds.FetchedAccount(
+                        account_id=local_id, institution=acct.institution or "", name=acct.name or "",
+                        transaction_ids={f"{provider.name}-{t.id}" for t in acct.transactions},
+                        dates=[t.date for t in acct.transactions]))
                 if cfg.sync_transactions and acct.transactions:
                     ids = [f"{provider.name}-{t.id}" for t in acct.transactions]
                     existing_txns = {
@@ -141,9 +147,12 @@ async def sync_tenant(schema: str, provider_name: str) -> dict:
                             existing_txn.amount = t.amount
                             existing_txn.merchant = t.merchant
                             existing_txn.date = t.date
+                            existing_txn.pending = t.pending
+                            released_holds.restore(existing_txn)
                             txn_updated += 1
                         elif rekeyed := _rekey_reconnected_duplicate(db, local_id, t, local_txn_id, ids):
                             rekeyed.amount = t.amount
+                            rekeyed.pending = t.pending
                             txn_updated += 1
                         else:
                             db.add(Transaction(
@@ -151,12 +160,14 @@ async def sync_tenant(schema: str, provider_name: str) -> dict:
                                 date=t.date, amount=t.amount,
                                 merchant=t.merchant, category=t.category or None, category_group=t.category_group or None,
                                 category_source=provider.name if t.category else None,
-                                is_recurring=False, source=provider.name,
+                                is_recurring=False, source=provider.name, pending=t.pending,
                             ))
                             txn_added += 1
                             new_txn_ids.append(local_txn_id)
 
             db.flush()
+            released_holds.mark_released(db, provider.name, fetched, warnings, snapshot.window_start,
+                                         upstream=[(a.institution or "", a.name or "") for a in snapshot.accounts])
             categorized = apply_rules(db, new_txn_ids)
             if categorized:
                 logger.info("Categorized %d new transactions by rule for %s", categorized, schema)

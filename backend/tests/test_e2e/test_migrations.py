@@ -115,3 +115,47 @@ def test_0009_carries_existing_forwarding_addresses_over_as_verified_and_downgra
         command.upgrade(cfg, "head")
     finally:
         engine.dispose()
+
+
+def test_0012_adds_the_pending_flag_to_every_tenant_and_downgrades(scratch_database, monkeypatch):
+    """0012pending adds transactions.pending in each tenant schema; rows stored before it count as posted."""
+    from app.config import settings
+    from app.database import Base
+    from app.services.tenant_service import tenant_tables
+
+    monkeypatch.setattr(settings, "database_url", scratch_database)
+    cfg = Config(str(BACKEND_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(BACKEND_DIR / "alembic"))
+    command.upgrade(cfg, "0011walletfeed")
+
+    engine = create_engine(scratch_database)
+
+    def has_pending(conn, schema):
+        return conn.execute(text(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = :s "
+            "AND table_name = 'transactions' AND column_name = 'pending'"), {"s": schema}).scalar() == 1
+
+    try:
+        with engine.begin() as conn:
+            for schema in ("tenant_migtest01", "tenant_migtest02"):
+                conn.execute(text(f'CREATE SCHEMA "{schema}"'))
+                conn.execute(text(f'SET search_path TO "{schema}"'))
+                Base.metadata.create_all(bind=conn, tables=tenant_tables())
+                conn.execute(text("ALTER TABLE transactions DROP COLUMN pending"))  # the pre-0012 shape
+                conn.execute(text("INSERT INTO transactions (id, date, amount, merchant, is_recurring) "
+                                  "VALUES ('simplefin-T1', '2026-11-02', -12.50, 'Corner Bakery', false)"))
+            conn.execute(text("SET search_path TO public"))
+
+        command.upgrade(cfg, "head")
+        with engine.connect() as conn:
+            for schema in ("tenant_migtest01", "tenant_migtest02"):
+                assert has_pending(conn, schema)
+                assert conn.execute(text(f'SELECT pending FROM "{schema}".transactions')).scalar() is False
+
+        command.downgrade(cfg, "0011walletfeed")
+        with engine.connect() as conn:
+            assert not has_pending(conn, "tenant_migtest01")
+            assert conn.execute(text('SELECT count(*) FROM "tenant_migtest01".transactions')).scalar() == 1
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()
