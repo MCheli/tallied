@@ -1376,6 +1376,26 @@ requirements:
     notes:
       - "2026-12-31: the bridge's developer guide (beta-bridge.simplefin.org/info/developers) says to always follow redirects and to stay near 24 requests a day. A new query built from the clock on every attempt was never collected; asking one fixed URL again got the data on the 8th request after about three minutes."
 
+  - id: PLAN-ACQ-001
+    title: An acquisition can close at a fixed price, pay tax on the gain and close in a given month
+    job: plan
+    area: planning
+    priority: p1
+    visible: true
+    done_means:
+      - "The acquisition event takes optional params, edited like the layoff's: deal_price (cash a share), cost_basis (the held shares' value at vest), gains_tax_rate, close_year and close_month. All default to 0, which leaves every existing plan exactly as it was (engine test with the defaults set and unset)."
+      - "With a deal price the outlook converts it at each load into the deal price over today's price; held shares (at today's value) and unvested grants on their vest dates are then worth exactly that, whatever the simulated stock does before close. Without it, pct above the stock path as before."
+      - "Tax at close is gains_tax_rate times the payout less the cost basis and the vest value of shares kept from later vests; the rest goes to taxable investments. With a close year and month the payout joins taxable at mid-month of close and earns the portfolio return only for the part of that plan year (which starts today) left after close."
+    status: in_progress
+    evidence:
+      - backend/tests/test_engine/test_retirement_access_and_shocks.py::test_a_fixed_deal_price_pays_the_same_whatever_the_stock_did_before_close
+      - backend/tests/test_engine/test_retirement_access_and_shocks.py::test_the_gain_over_the_cost_basis_is_taxed_and_the_cash_earns_only_the_months_after_close
+      - backend/tests/test_engine/test_retirement_access_and_shocks.py::test_acquisition_settings_left_at_their_defaults_change_nothing
+      - backend/tests/test_engine/test_retirement_access_and_shocks.py::test_shares_kept_from_vests_after_today_count_their_value_at_vest_in_the_basis
+      - backend/tests/test_api/test_planning_v2.py::test_an_acquisition_takes_a_deal_price_a_taxed_gain_and_a_close_month
+    notes:
+      - "2026-12-31: in progress only for the tour screenshot of the event editor (no browser in the agent's sandbox)."
+
   - id: LOOK-NW-004
     title: Vested company shares count in net worth and liquid net worth
     job: look

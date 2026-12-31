@@ -274,3 +274,64 @@ def test_projects_budget_comes_out_of_working_years_savings():
            investment_return=0.0, monthly_cash_savings=0, projects_allowance=6_000)
     d = _run(p, _cash_flow_household()).detail
     assert d["saved"][0] == pytest.approx(70_000 - 10_000 - 50_000 - 6_000)
+
+
+# --- acquisition at a fixed price, taxed gain and a close month (PLAN-ACQ-001) ------------------------------
+
+def _market(T: int, *, company0: float = 0.0, portfolio: float = 0.0) -> rs.Market:
+    z = np.zeros((1, T))
+    co = z.copy()
+    co[0, 0] = company0
+    return rs.Market(np.full((1, T), portfolio), np.full((1, T), portfolio), co, z.copy(), z.copy())
+
+
+def test_a_fixed_deal_price_pays_the_same_whatever_the_stock_did_before_close():
+    hh = _worker()
+    fixed = rs.LifeEvent("acquisition", 31, amount=10_000, params={"deal_price": 110, "_deal_mult": 1.10})
+    for stock_move in (-0.5, 0.0, 0.8):     # the stock halves, stays, or jumps in the year before close
+        p = _p(retirement_age=45, rsu_hold_fraction=0.0, events=[fixed])
+        res = rs.run(p, hh, _market(p.plan_to_age - hh.current_age + 1, company0=stock_move))
+        assert res.detail["equity_payout"][1] == pytest.approx(20_000 * 1.10)     # shares held at today's value x 1.10
+        assert res.detail["rsu_income"][2] == pytest.approx(10_000 + 10_000 * 1.10)  # an unvested grant at the deal price
+    # Without a fixed price the deal is a fraction above wherever the stock path stands (unchanged behaviour).
+    p = _p(retirement_age=45, rsu_hold_fraction=0.0, events=[rs.LifeEvent("acquisition", 31, pct=0.10, amount=10_000)])
+    moved = rs.run(p, hh, _market(p.plan_to_age - hh.current_age + 1, company0=0.8))
+    assert moved.detail["equity_payout"][1] > 20_000 * 1.10 * 1.5
+
+
+def test_the_gain_over_the_cost_basis_is_taxed_and_the_cash_earns_only_the_months_after_close():
+    hh = _worker()
+    ev = rs.LifeEvent("acquisition", 31, params={"_deal_mult": 1.10, "cost_basis": 15_000, "gains_tax_rate": 0.20})
+    p = _p(retirement_age=45, events=[ev], rsu_hold_fraction=0.0, rsu_tax_rate=0.0, income_tax_rate=0.0)
+    T = p.plan_to_age - hh.current_age + 1
+    no_tax = rs.run(replace(p, events=[rs.LifeEvent("acquisition", 31, params={"_deal_mult": 1.10})]), hh, _market(T))
+    taxed = rs.run(p, hh, _market(T))
+    assert no_tax.detail["taxable"][1] - taxed.detail["taxable"][1] == pytest.approx((22_000 - 15_000) * 0.20)
+
+    late = replace(ev, params={**ev.params, "_after_close_share": 0.25})
+    grow = rs.run(replace(p, events=[late]), hh, _market(T, portfolio=0.10))
+    full = rs.run(p, hh, _market(T, portfolio=0.10))
+    net = 22_000 - 1_400
+    assert full.detail["taxable"][1] - grow.detail["taxable"][1] == pytest.approx(net * 1.10 - net * 1.10 ** 0.25)
+
+
+def test_acquisition_settings_left_at_their_defaults_change_nothing():
+    hh = _worker()
+    plain = rs.LifeEvent("acquisition", 31, pct=0.25, amount=10_000)
+    zeros = replace(plain, params=dict(rs.ACQUISITION_DEFAULTS))
+    a, b = _run(_p(retirement_age=45, events=[plain]), hh), _run(_p(retirement_age=45, events=[zeros]), hh)
+    for k in a.detail:
+        assert np.allclose(a.detail[k], b.detail[k]), k
+    assert np.allclose(a.liquid_real, b.liquid_real)
+
+
+def test_shares_kept_from_vests_after_today_count_their_value_at_vest_in_the_basis():
+    hh = _worker()
+    ev = rs.LifeEvent("acquisition", 31, params={"_deal_mult": 1.10, "gains_tax_rate": 0.20})
+    p = _p(retirement_age=45, events=[ev], rsu_hold_fraction=0.5, rsu_tax_rate=0.0, income_tax_rate=0.0)
+    res = _run(p, hh)
+    kept = res.detail["company_stock"][0] - 20_000            # the year-0 vest's kept half, at its value at vest
+    payout = res.detail["equity_payout"][1]
+    assert payout == pytest.approx((20_000 + kept) * 1.10)
+    no_tax = _run(replace(p, events=[rs.LifeEvent("acquisition", 31, params={"_deal_mult": 1.10})]), hh)
+    assert no_tax.detail["taxable"][1] - res.detail["taxable"][1] == pytest.approx((payout - kept) * 0.20)

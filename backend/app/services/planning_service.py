@@ -304,28 +304,36 @@ def _check_event(kind: str, start_age: int, end_age: int | None) -> None:
 
 
 def _clean_params(kind: str, params: dict | None) -> dict | None:
-    """Only a layoff carries params today: whitelisted keys, numbers, sane ranges."""
+    """A layoff and an acquisition carry params: whitelisted keys, numbers, sane ranges."""
     if not params:
         return None
-    if kind != "layoff":
-        raise ValueError(f"Event kind '{kind}' takes no parameters")
-    from app.engine.retirement_sim import LAYOFF_DEFAULTS
+    from app.engine.retirement_sim import ACQUISITION_DEFAULTS, LAYOFF_DEFAULTS
 
-    bounds = {"severance_weeks": (0, 104), "gap_months": (0, 120), "ui_weekly": (0, 5000),
-              "gap_health_annual": (0, 100_000), "next_pay_pct": (0, 3), "next_equity": (0, 1),
-              "never_reemployed": (0, 1), "part_time_income": (0, 1_000_000)}
+    if kind == "layoff":
+        allowed, name = LAYOFF_DEFAULTS, "Layoff"
+        bounds = {"severance_weeks": (0, 104), "gap_months": (0, 120), "ui_weekly": (0, 5000),
+                  "gap_health_annual": (0, 100_000), "next_pay_pct": (0, 3), "next_equity": (0, 1),
+                  "never_reemployed": (0, 1), "part_time_income": (0, 1_000_000)}
+    elif kind == "acquisition":
+        allowed, name = ACQUISITION_DEFAULTS, "Acquisition"
+        bounds = {"deal_price": (0, 1_000_000), "cost_basis": (0, 1_000_000_000), "gains_tax_rate": (0, 0.6),
+                  "close_year": (0, 2200), "close_month": (0, 12)}
+    else:
+        raise ValueError(f"Event kind '{kind}' takes no parameters")
     out = {}
     for k, v in params.items():
-        if k not in LAYOFF_DEFAULTS:
-            raise ValueError(f"Unknown layoff setting '{k}'")
+        if k not in allowed:
+            raise ValueError(f"Unknown {name.lower()} setting '{k}'")
         try:
             x = float(v)
         except (TypeError, ValueError) as exc:
-            raise ValueError(f"Layoff setting '{k}' must be a number") from exc
+            raise ValueError(f"{name} setting '{k}' must be a number") from exc
         lo, hi = bounds[k]
         if not lo <= x <= hi:
-            raise ValueError(f"Layoff setting '{k}' must be between {lo} and {hi}")
+            raise ValueError(f"{name} setting '{k}' must be between {lo} and {hi}")
         out[k] = x
+    if kind == "acquisition" and bool(out.get("close_year")) != bool(out.get("close_month")):
+        raise ValueError("Give both the close year and the close month, or neither")
     return out
 
 

@@ -1,5 +1,7 @@
 """Planning v2 routes: household, outlook, what-if, life events, sprint (docs/requirements/planning-v2.md)."""
 from datetime import date, timedelta
+
+import pytest
 from decimal import Decimal
 
 from app.models.account import Account
@@ -472,3 +474,33 @@ def test_analysis_and_sprint_are_cached_by_their_inputs(client, db_session, born
     s1 = client.post(f"{url}/sprint", json={}).json()
     s2 = client.post(f"{url}/sprint", json={}).json()
     assert calls["sprint"] == 1 and s1 == s2
+
+
+def test_an_acquisition_takes_a_deal_price_a_taxed_gain_and_a_close_month(client, db_session, born_30):
+    """PLAN-ACQ-001: params are checked on save and turned into what the engine uses at each load."""
+    from datetime import date
+
+    from app.engine import retirement_sim as rs
+    from app.services.retirement_outlook import resolve_acquisitions
+
+    _household(db_session)
+    plan = _plan(client)
+    url = f"/api/v1/plans/{plan['id']}/events"
+    ok = {"kind": "acquisition", "label": "Employer acquired", "start_age": 31, "amount": 50_000, "pct": 0.1,
+          "params": {"deal_price": 125, "cost_basis": 12_000, "gains_tax_rate": 0.25, "close_year": 2027, "close_month": 9}}
+    res = client.post(url, json=ok)
+    assert res.status_code == 201, res.text
+    assert res.json()["params"]["deal_price"] == 125
+    assert client.post(url, json={**ok, "params": {"strike": 1}}).status_code == 422
+    assert client.post(url, json={**ok, "params": {"close_year": 2027}}).status_code == 422
+    assert client.post(url, json={**ok, "params": {"gains_tax_rate": 0.9}}).status_code == 422
+    assert client.get(f"/api/v1/plans/{plan['id']}/outlook", params={"analysis": "false"}).status_code == 200
+
+    ev = rs.LifeEvent("acquisition", 34, params={"deal_price": 125, "close_year": 2027, "close_month": 9})
+    (out,) = resolve_acquisitions([ev], price=100.0, today=date(2026, 12, 31), current_age=34)
+    assert out.params["_deal_mult"] == 1.25                                  # 125 over today's 100
+    assert out.params["_after_close_share"] == pytest.approx(1 - 258 / 365.25)  # mid-September to the period's end
+    (later,) = resolve_acquisitions([ev], price=80.0, today=date(2026, 12, 31), current_age=34)
+    assert later.params["_deal_mult"] == 125 / 80                           # recomputed at each load
+    (plain,) = resolve_acquisitions([rs.LifeEvent("acquisition", 34, pct=0.2)], 100.0, date(2026, 12, 31), 34)
+    assert plain.params == {}                                                # plans without settings are untouched

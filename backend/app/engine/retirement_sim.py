@@ -175,6 +175,20 @@ LAYOFF_DEFAULTS = {
 }
 
 
+# Acquisition settings the owner can give (all optional; the defaults keep the plain "pct vs today's price" event).
+ACQUISITION_DEFAULTS = {
+    "deal_price": 0,         # cash per share at close; 0 = use pct (deal price vs today's price)
+    "cost_basis": 0,         # what the shares held today cost (their value at vest), for the gain at close
+    "gains_tax_rate": 0,     # blended tax on that gain (federal, state, NIIT); 0 = not taxed here
+    "close_year": 0,         # calendar year and month of close (with close_month); 0 = start of the event's year
+    "close_month": 0,
+}
+
+
+def acquisition_params(e: LifeEvent) -> dict:
+    return {**ACQUISITION_DEFAULTS, **{k: v for k, v in (e.params or {}).items() if k in ACQUISITION_DEFAULTS}}
+
+
 def layoff_params(e: LifeEvent) -> dict:
     return {**LAYOFF_DEFAULTS, **{k: v for k, v in (e.params or {}).items() if k in LAYOFF_DEFAULTS}}
 
@@ -582,6 +596,7 @@ def run(inputs: PlanInputs, household: Household, market: Market) -> SimResult:
     salary0 = comp0 * (1 - share0)  # year-0 salary under the split the loop uses
     acquired_replacement: float | None = None  # after an acquisition: yearly equity/bonus, today's $
     deal_index: np.ndarray | None = None        # after an acquisition: unvested grants convert at the deal price
+    held_basis = np.zeros(n)                     # value at vest of company shares kept after today (their basis)
 
     liquid_real = np.zeros((n, T))
     nw_real = np.zeros((n, T))
@@ -629,6 +644,8 @@ def run(inputs: PlanInputs, household: Household, market: Market) -> SimResult:
         windfall_today = 0.0
         spending_mult = 1.0
         payout = np.zeros(n)
+        late_cash = np.zeros(n)   # money that arrives during the period and earns only the rest of it
+        late_share = 1.0
         for e in events:
             end = e.end_age if e.end_age is not None else e.start_age
             if e.kind == "job_loss" and e.start_age <= age <= end and working:
@@ -652,13 +669,28 @@ def run(inputs: PlanInputs, household: Household, market: Market) -> SimResult:
                 if not working and max(start, inputs.retirement_age) <= age <= stop:
                     extra_spend += e.amount
             elif e.kind == "acquisition" and age == e.start_age and acquired_replacement is None:
-                # Close: vested shares are bought for cash at the deal price (already taxed at vest; the gain
-                # since vest is not taxed here). Unvested grants convert to cash at the deal price and still pay
-                # on their original vest dates (taxed as pay). New equity after close: a fixed yearly amount.
-                deal = 1 + e.pct
-                deal_index = company_index * deal
-                payout = company * deal
-                taxable += payout
+                # Close: vested shares are bought for cash at the deal price. Unvested grants convert to cash at
+                # the deal price and still pay on their original vest dates (taxed as pay). New equity after
+                # close: a fixed yearly amount. With a fixed deal price (planning service: "_deal_mult", the deal
+                # price over today's price) the cash per share is that price whatever the simulated stock did
+                # before close; else the deal is pct above wherever the stock path stands. The gain over the cost
+                # basis is taxed at gains_tax_rate; with a close month the cash earns only the rest of the period.
+                fixed = e.params.get("_deal_mult") if e.params else None
+                if fixed:
+                    shares_today = company / np.maximum(company_index, 1e-12)   # value at today's price
+                    deal_index = np.full(n, float(fixed))
+                    payout = shares_today * float(fixed)
+                else:
+                    deal = 1 + e.pct
+                    deal_index = company_index * deal
+                    payout = company * deal
+                ap = acquisition_params(e)
+                tax = np.maximum(payout - (float(ap["cost_basis"]) + held_basis), 0.0) * float(ap["gains_tax_rate"])
+                late_share = float(e.params.get("_after_close_share", 1.0)) if e.params else 1.0
+                if late_share < 1.0:
+                    late_cash = late_cash + payout - tax
+                else:
+                    taxable += payout - tax
                 company = np.zeros(n)
                 acquired_replacement = e.amount
             elif e.kind == "downsize" and age == e.start_age:
@@ -738,7 +770,7 @@ def run(inputs: PlanInputs, household: Household, market: Market) -> SimResult:
 
             # Grow, then add the period's money.
             cash = cash * (1 + market.bills[:, t])
-            taxable = taxable * (1 + ret_p)
+            taxable = taxable * (1 + ret_p) + late_cash * (1 + ret_p) ** late_share
             company = company * (1 + market.company[:, t])
             company_index = company_index * (1 + market.company[:, t])
             pre = pre * (1 + ret_p)
@@ -747,6 +779,7 @@ def run(inputs: PlanInputs, household: Household, market: Market) -> SimResult:
             roth_basis = roth_basis + employee * roth_share
             pre += contrib_v - employee * roth_share
             company += rsu_net * hold
+            held_basis = held_basis + rsu_net * hold
             shortfall = np.maximum(-np.asarray(saved_v, dtype=float), 0.0)
             taxable += np.maximum(saved_v, 0.0) + rsu_net * (1 - hold) + other_net + windfall_v
             # A pay shortfall, out-of-work spending, gap health cover and one-off costs come out of savings.
@@ -907,7 +940,7 @@ def run(inputs: PlanInputs, household: Household, market: Market) -> SimResult:
                                            spend_nominal / price_index)
 
             cash = cash * (1 + market.bills[:, t])
-            taxable = taxable * (1 + ret_p)
+            taxable = taxable * (1 + ret_p) + late_cash * (1 + ret_p) ** late_share
             company = company * (1 + market.company[:, t])
             company_index = company_index * (1 + market.company[:, t])
             pre = pre * (1 + ret_p)
