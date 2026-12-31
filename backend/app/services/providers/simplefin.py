@@ -12,9 +12,9 @@ import asyncio
 import base64
 import logging
 import socket
-from datetime import datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import aiohttp
 from aiohttp.abc import AbstractResolver
@@ -34,6 +34,11 @@ from app.services.providers.base import (
 logger = logging.getLogger("tallied.providers.simplefin")
 
 HISTORY_DAYS = 45
+# The bridge answers HTTP 307 back to the same URL while it gathers the data and expects the client to ask that
+# URL again ("Always follow HTTP redirects", beta-bridge.simplefin.org/info/developers). It took about three
+# minutes in practice; each poll counts against its quota of about 24 requests a day.
+POLL_INTERVAL_SECONDS = 15
+POLL_MAX_SECONDS = 300
 USER_AGENT = "Tallied/1.0"
 
 
@@ -192,27 +197,45 @@ class SimpleFinProvider:
 
     # ── data ──────────────────────────────────────────────────────────────
 
+    @staticmethod
+    def window(today: date) -> tuple[int, int]:
+        """Start and end of the query, whole UTC days (end is midnight after today, exclusive), so every fetch on
+        the same day asks the bridge the same question and a retry collects the answer it is preparing."""
+        start = datetime.combine(today - timedelta(days=HISTORY_DAYS), time(), timezone.utc)
+        end = datetime.combine(today + timedelta(days=1), time(), timezone.utc)
+        return int(start.timestamp()), int(end.timestamp())
+
     async def fetch(self, credential: str) -> ProviderSnapshot:
         p = urlparse(credential)
         if not p.username or not p.password:
             raise ProviderError("Stored access URL is missing credentials. Reconnect SimpleFIN.", status_code=401)
-        end = int(datetime.now(timezone.utc).timestamp())
-        start = end - HISTORY_DAYS * 24 * 3600
+        start, end = self.window(datetime.now(timezone.utc).date())
         url = f"{p.scheme}://{p.hostname}{p.path}/accounts?start-date={start}&end-date={end}&pending=1"
         auth = aiohttp.BasicAuth(p.username, p.password)
         timeout = aiohttp.ClientTimeout(total=120)
+        waited = 0.0
         async with await _pinned_session(url, "access URL", timeout) as s:
-            async with s.get(url, auth=auth, headers={"User-Agent": USER_AGENT}, allow_redirects=False) as r:
-                if r.status in (401, 403):
-                    raise ProviderError("SimpleFIN access URL was revoked. Re-claim a fresh setup token in Settings.", status_code=401)
-                if r.status >= 400:
-                    raise ProviderError(f"SimpleFIN returned HTTP {r.status}", status_code=502)
-                if r.status != 200:
-                    # 307 with {"x-api-message": ["Response not ready yet."], "accounts": []} while the bridge is
-                    # still gathering the data: not an empty household. Fail the job; the next sync tries again.
+            while True:
+                async with s.get(url, auth=auth, headers={"User-Agent": USER_AGENT}, allow_redirects=False) as r:
+                    if r.status in (401, 403):
+                        raise ProviderError("SimpleFIN access URL was revoked. Re-claim a fresh setup token in Settings.", status_code=401)
+                    if r.status >= 400:
+                        raise ProviderError(f"SimpleFIN returned HTTP {r.status}", status_code=502)
+                    if r.status == 200:
+                        raw = await r.json()
+                        break
+                    # 307 with {"x-api-message": ["Response not ready yet."], "accounts": []} while the bridge
+                    # gathers the data: ask the same URL again. Never follow anywhere else (the session is pinned
+                    # to this host's checked addresses, and redirects stay off).
+                    target = urljoin(url, r.headers.get("Location") or "")
+                    same = urlparse(target)[:3] == urlparse(url)[:3]
+                    retry_after = r.headers.get("Retry-After", "")
+                    pause = float(retry_after) if retry_after.isdigit() else POLL_INTERVAL_SECONDS
+                if r.status != 307 or not same or waited + pause > POLL_MAX_SECONDS:
                     raise ProviderError(f"SimpleFIN has not finished preparing the data (HTTP {r.status}); "
                                         "the next sync tries again", status_code=503)
-                raw = await r.json()
+                await asyncio.sleep(pause)
+                waited += pause
         snapshot = normalize(raw)
         snapshot.window_start = datetime.fromtimestamp(start, tz=timezone.utc).date()
         return snapshot
