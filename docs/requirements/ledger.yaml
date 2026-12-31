@@ -1365,7 +1365,7 @@ requirements:
     area: connections
     priority: p0
     done_means:
-      - "The fetch asks one URL per day (start and end are whole UTC days; end is the midnight after today, exclusive). On HTTP 307 whose Location is the same scheme, host and path it waits (Retry-After, else 15 s) and asks the same URL again, redirects never followed and the session still pinned to the checked addresses, for at most 300 s; a 307 anywhere else, or one still not ready after that, fails with 'SimpleFIN has not finished preparing the data (HTTP 307); the next sync tries again'."
+      - "The fetch asks one URL per day: 45 whole UTC days including today (end is the midnight after today, exclusive), never more than the bridge's recommended 45, whose warning would otherwise also block released-hold marking. On HTTP 307 whose Location is the same scheme, host and path it waits (Retry-After, else 15 s) and asks the same URL again, redirects never followed and the session still pinned to the checked addresses, for at most 300 s; a 307 anywhere else, or one still not ready after that, fails with 'SimpleFIN has not finished preparing the data (HTTP 307); the next sync tries again'."
     status: done
     evidence:
       - backend/tests/test_simplefin_fetch.py::test_not_ready_is_collected_by_asking_the_same_url_again

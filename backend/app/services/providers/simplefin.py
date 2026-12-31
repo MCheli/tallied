@@ -201,7 +201,8 @@ class SimpleFinProvider:
     def window(today: date) -> tuple[int, int]:
         """Start and end of the query, whole UTC days (end is midnight after today, exclusive), so every fetch on
         the same day asks the bridge the same question and a retry collects the answer it is preparing."""
-        start = datetime.combine(today - timedelta(days=HISTORY_DAYS), time(), timezone.utc)
+        # HISTORY_DAYS whole days including today: the bridge warns when a query spans more than 45 days.
+        start = datetime.combine(today - timedelta(days=HISTORY_DAYS - 1), time(), timezone.utc)
         end = datetime.combine(today + timedelta(days=1), time(), timezone.utc)
         return int(start.timestamp()), int(end.timestamp())
 
