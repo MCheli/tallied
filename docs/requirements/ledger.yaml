@@ -1359,6 +1359,23 @@ requirements:
     notes:
       - "2026-12-31: a card feed sent a 276-dollar credit as owed for three statements; nothing in the feed (balance or available balance) tells a credit from a debt, so the owner says so. In progress only for the tour screenshot of the Accounts tab: the agent's sandbox could not start a browser."
 
+  - id: SYNC-POLL-001
+    title: SimpleFIN's "not ready" answer is collected by asking the same URL again
+    job: feed
+    area: connections
+    priority: p0
+    done_means:
+      - "The fetch asks one URL per day (start and end are whole UTC days; end is the midnight after today, exclusive). On HTTP 307 whose Location is the same scheme, host and path it waits (Retry-After, else 15 s) and asks the same URL again, redirects never followed and the session still pinned to the checked addresses, for at most 300 s; a 307 anywhere else, or one still not ready after that, fails with 'SimpleFIN has not finished preparing the data (HTTP 307); the next sync tries again'."
+    status: done
+    evidence:
+      - backend/tests/test_simplefin_fetch.py::test_not_ready_is_collected_by_asking_the_same_url_again
+      - backend/tests/test_simplefin_fetch.py::test_retry_after_is_honoured_and_a_relative_location_counts_as_the_same_url
+      - backend/tests/test_simplefin_fetch.py::test_a_redirect_anywhere_else_is_never_followed
+      - backend/tests/test_simplefin_fetch.py::test_never_ready_fails_with_the_clear_message_after_the_bounded_wait
+      - backend/tests/test_simplefin_fetch.py::test_the_window_is_whole_days_so_a_retry_the_same_day_is_the_same_query
+    notes:
+      - "2026-12-31: the bridge's developer guide (beta-bridge.simplefin.org/info/developers) says to always follow redirects and to stay near 24 requests a day. A new query built from the clock on every attempt was never collected; asking one fixed URL again got the data on the 8th request after about three minutes."
+
   - id: LOOK-NW-004
     title: Vested company shares count in net worth and liquid net worth
     job: look

@@ -175,8 +175,8 @@ def test_a_category_given_by_hand_to_a_marked_row_stays(card):
 
 
 class _FakeResponse:
-    def __init__(self, status, payload):
-        self.status, self._payload = status, payload
+    def __init__(self, status, payload, headers=None):
+        self.status, self._payload, self.headers = status, payload, headers or {}
 
     async def json(self):
         return self._payload
@@ -215,7 +215,7 @@ def test_a_simplefin_answer_that_is_not_ready_fails_the_fetch_instead_of_syncing
         return _FakeSession(_FakeResponse(status, payload))
 
     provider = simplefin.SimpleFinProvider()
-    with patch.object(simplefin, "_pinned_session", fake_session):
+    with patch.object(simplefin, "_pinned_session", fake_session), patch.object(simplefin, "POLL_MAX_SECONDS", 0):
         if error:
             with pytest.raises(ProviderError, match=error):
                 asyncio.run(provider.fetch("https://user:pass@bridge.example.com/simplefin"))
