@@ -157,3 +157,18 @@ def test_a_warning_about_an_account_tallied_does_not_sync_does_not_block_the_oth
     _sync(db, [anchor, _t("H1", date(2026, 11, 2), "-250.00", "Lakeside Auctions", pending=True)], extra_accounts=[other])
     _sync(db, [anchor], warnings=["Connection to Other Lender may need attention"], extra_accounts=[other])
     assert db.get(Transaction, "fake-H1").category == RELEASED_HOLD_CATEGORY
+
+
+def test_a_category_given_by_hand_to_a_marked_row_stays(card):
+    db = card
+    anchor = _t("A1", date(2026, 11, 10), "-30.00", "Corner Bakery")
+    _sync(db, [anchor, _t("H1", date(2026, 11, 2), "-250.00", "Lakeside Auctions", pending=True)])
+    _sync(db, [anchor])
+    row = db.get(Transaction, "fake-H1")
+    assert row.category == RELEASED_HOLD_CATEGORY
+    row.category, row.category_group, row.category_source = "Hobbies", "Entertainment", "manual"  # it was a real charge after all
+    db.commit()
+
+    _sync(db, [anchor])
+    row = db.get(Transaction, "fake-H1")
+    assert (row.category, row.category_source) == ("Hobbies", "manual")

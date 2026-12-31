@@ -1325,12 +1325,14 @@ requirements:
       - "After a successful fetch, a stored pending row the fetch no longer sends is marked category 'Released hold' (group Transfers, category_source '<provider>:released'), with its old category, group and source kept in a 'Released hold {...}' line of its notes. 'Released hold' is in EXCLUDED_CATEGORIES, so it is neither spending nor income. Nothing is deleted."
       - "Only rows the fetch can vouch for are marked: the account came back with transactions, no provider warning names its bank or name (a warning naming no upstream account at all blocks every account), the fetch reported its window start, and the row is dated from 3 days after that start up to the newest row the account sent."
       - "If the id is sent again (also when it posts under the same id) the mark is undone and the old category comes back. When the posted version arrives under a new id (same account and merchant, within 5 days, same sign, within 25 percent), a category set by hand on the pending row carries over to it."
+      - "A marked row the owner later gives a category by hand keeps that category: later syncs do not mark it again."
     status: done
     evidence:
       - backend/tests/test_released_holds.py::test_a_released_hold_and_a_reposted_charge_stop_counting_but_stay
       - backend/tests/test_released_holds.py::test_a_hold_that_comes_back_gets_its_category_back
       - backend/tests/test_released_holds.py::test_a_category_set_by_hand_on_the_pending_row_carries_to_the_posted_one
       - backend/tests/test_released_holds.py::test_nothing_is_marked_when_the_fetch_cannot_vouch_for_it
+      - backend/tests/test_released_holds.py::test_a_category_given_by_hand_to_a_marked_row_stays
       - backend/tests/test_released_holds.py::test_a_warning_about_an_account_tallied_does_not_sync_does_not_block_the_others
       - backend/tests/test_e2e/test_migrations.py::test_0012_adds_the_pending_flag_to_every_tenant_and_downgrades
     notes:

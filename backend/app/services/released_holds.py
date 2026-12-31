@@ -147,7 +147,8 @@ def mark_released(db: Session, provider: str, accounts: list[FetchedAccount], wa
             Transaction.date >= earliest, Transaction.date <= latest,
         )).scalars().all()
         for txn in rows:
-            if is_released(txn):
+            # Marked before: leave it, also when the owner has since given it a category by hand.
+            if is_released(txn) or _split_marker(txn.notes)[0] is not None:
                 continue
             if (txn.category_source or "") in PROTECTED_SOURCES:
                 twin = _twin(db, txn, acct.transaction_ids)
