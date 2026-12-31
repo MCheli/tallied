@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Numeric, String, Text, func
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Numeric, String, Text, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -24,6 +24,9 @@ class Transaction(Base):
     # Who set the category: "rule:<source>", "email", "manual", or the provider's name.
     category_source: Mapped[str | None] = mapped_column(String)
     is_recurring: Mapped[bool] = mapped_column(Boolean, default=False)
+    # The provider sent this row as pending the last time it was seen. A pending row the provider stops
+    # sending never posted under this id (services/released_holds.py).
+    pending: Mapped[bool | None] = mapped_column(Boolean, default=False, server_default=false())
     notes: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime | None] = mapped_column(
