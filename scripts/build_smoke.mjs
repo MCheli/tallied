@@ -52,6 +52,8 @@ while (Date.now() < deadline) {
 if (!up) { console.error('build-smoke: preview server did not start on port ' + PORT + '\n' + previewLog.slice(-2000)); stopPreview(); process.exit(1) }
 
 const launch = async () => {
+  // CHROMIUM_PATH: a browser Playwright can't find itself (an agent pod's Chromium), as in the screenshot tour
+  if (process.env.CHROMIUM_PATH) return chromium.launch({ executablePath: process.env.CHROMIUM_PATH, headless: true })
   try { return await chromium.launch({ channel: 'chrome', headless: true }) } catch (e) { return chromium.launch({ headless: true }) }
 }
 const browser = await launch()

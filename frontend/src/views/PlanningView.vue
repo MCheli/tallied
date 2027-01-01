@@ -770,7 +770,7 @@ Scheduled vests = unvested vest events × today's price. Roth basis = Roth contr
           <ul v-else class="divide-y divide-gray-100 dark:divide-gray-800">
             <li v-for="ev in o.events" :key="ev.id" class="py-3 min-w-0">
               <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <label class="inline-flex items-center gap-2 min-w-0 flex-1">
+                <label class="inline-flex items-center gap-2 min-w-[12rem] flex-1">
                   <input v-demo-lock type="checkbox" :checked="ev.enabled" class="accent-indigo-600" :aria-label="`Include ${ev.label}`" @change="toggleEvent(ev)" />
                   <span class="font-medium text-sm text-gray-900 dark:text-white break-words min-w-0" :class="{ 'line-through text-gray-400 dark:text-gray-500': !ev.enabled }">{{ ev.label }}</span>
                 </label>
