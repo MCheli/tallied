@@ -11,6 +11,12 @@
  *       FINANCE_DEMO_MODE=true: signs in with "Enter the demo", writes to artifacts/screens/demo/
  *   TOUR_VARIANT=connected node scripts/screenshot_tour.mjs settings_apple_card
  *       # writes <route>/<viewport>-<variant>.png (a page in a given state; ACTIONS below can set it up)
+ *   TOUR_VARIANT=credit-mark node scripts/screenshot_tour.mjs settings     # a card marked as a credit
+ *   TOUR_VARIANT=acquisition node scripts/screenshot_tour.mjs planning     # the acquisition event's editor
+ *   CHROMIUM_PATH=/path/to/chromium node scripts/screenshot_tour.mjs       # a browser Playwright can't find itself
+ *
+ * The variants write to the database (a mark, an event): run them on the seeded Claudius copy, then
+ * `make seed-test` again before a full tour.
  *
  * Output:
  *   artifacts/screens/<route>/mobile.png, desktop.png     (ledger evidence)
@@ -74,6 +80,39 @@ const ACTIONS = {
     }
     await pg.waitForSelector('[data-testid="apple-card-authorization"]', { timeout: 10000 });
   },
+  // Settings, Accounts: one card marked as a credit (with its undo), the other still offering the mark.
+  'settings:credit-mark': async (pg) => {
+    if (!(await pg.locator('[data-testid="credit-mark"]').count())) await pg.locator('[data-testid="mark-credit"]').first().click();
+    await pg.waitForSelector('[data-testid="credit-mark"]', { timeout: 10000 });
+  },
+  // Planning: an "Employer acquired" event at a fixed deal price, taxed gain and close month, editor open.
+  'planning:acquisition': async (pg) => {
+    const row = () => pg.locator('li', { hasText: 'Employer acquired' }).first();
+    if (!(await row().count())) {
+      await pg.locator('#add-event').selectOption({ label: 'Employer acquired' });
+      await pg.getByRole('button', { name: 'Add', exact: true }).click();
+      await pg.getByText('Added “Employer acquired”.').waitFor({ timeout: 15000 }); // adding opens the editor
+      await settle(pg);
+    } else {
+      await row().getByRole('button', { name: 'Edit' }).click();
+    }
+    const values = {
+      'Deal price a share': '480',
+      'Cost basis of the shares held': '52000',
+      'Tax on the gain': '0.24',
+      'Close year': String(new Date().getFullYear() + 1),
+      'Close month': '9',
+    };
+    for (const [label, value] of Object.entries(values)) await row().getByLabel(label).fill(value);
+    await row().getByRole('button', { name: 'Save event' }).click();
+    await pg.getByText('Saved “Employer acquired”.').waitFor({ timeout: 15000 });
+    await settle(pg);
+    await row().getByRole('button', { name: 'Edit' }).click();
+    // The rest of the page re-runs its simulations after a save; capture it finished.
+    await pg.waitForFunction(() => !['still computing', 'Working out what would need', 'Running…']
+      .some((t) => document.body.innerText.includes(t)), null, { timeout: 240000, polling: 1000 });
+    await row().getByRole('button', { name: 'Save event' }).scrollIntoViewIfNeeded();
+  },
 };
 
 const VIEWPORTS = {
@@ -126,6 +165,7 @@ async function capture(page, file) {
 }
 
 async function launch() {
+  if (process.env.CHROMIUM_PATH) return chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   try { return await chromium.launch(); } catch { return chromium.launch({ channel: 'chrome' }); }
 }
 
